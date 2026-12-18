@@ -304,7 +304,6 @@ configure_sudoers() {
 
     cat > "$staged_sudoers" <<EOF
 # Managed by awg-tunnels init.sh
-Defaults:${TARGET_USER} !requiretty
 ${TARGET_USER} ALL=(root) NOPASSWD: ${MASTER_INSTALL_PATH}
 EOF
 

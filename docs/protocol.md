@@ -7,7 +7,6 @@ Contract between the desktop client (`AwgTunnels.Core` / `AwgTunnels.UI`) and th
 - Owner: `root:root`, mode `0700` (executable **only** through `sudo`).
 - Sudoers rule (`/etc/sudoers.d/awg-tunnels`, mode `0440`):
   ```sudoers
-  Defaults:<user> !requiretty
   <user> ALL=(root) NOPASSWD: /usr/local/sbin/awg-master
   ```
 - Client executes commands non-interactively via SSH:
