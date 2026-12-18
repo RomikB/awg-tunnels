@@ -5,10 +5,10 @@
         x:Class="AwgTunnels.UI.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="awg-tunnels — Управление серверами и туннелями"
-        Width="1220"
-        Height="760"
-        MinWidth="960"
-        MinHeight="600"
+        Width="1280"
+        Height="800"
+        MinWidth="980"
+        MinHeight="640"
         WindowStartupLocation="CenterScreen">
   <Grid ColumnDefinitions="190,*">
     <!-- Left Navigation Rail -->
@@ -29,7 +29,7 @@
         </StackPanel>
 
         <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="4,0">
-          <TextBlock Text="Этап 1: Серверы" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+          <TextBlock Text="Этап 2: WireGuard" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
           <TextBlock Text="{Binding DatabasePath}" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DatabasePath}" />
         </StackPanel>
       </DockPanel>
@@ -39,7 +39,7 @@
     <DockPanel Grid.Column="1">
       <!-- Top KPI / Toolbar -->
       <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="14,10">
-        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto,Auto">
           <Border Grid.Column="0" Classes="kpi" Margin="0,0,8,0">
             <StackPanel Orientation="Horizontal" Spacing="6">
               <TextBlock Text="Серверы:" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
@@ -52,32 +52,48 @@
           </Border>
           <Border Grid.Column="1" Classes="kpi" Margin="0,0,8,0">
             <StackPanel Orientation="Horizontal" Spacing="6">
-              <TextBlock Text="Ошибки:" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
-              <TextBlock Text="{Binding ErrorServersCount}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource StatusErrorBrush}" />
+              <TextBlock Text="Туннели:" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+              <TextBlock FontSize="12" FontWeight="SemiBold">
+                <Run Text="{Binding UpTunnelsCount}" Foreground="{DynamicResource StatusOkBrush}" />
+                <Run Text="/" Foreground="{DynamicResource TextSubtleBrush}" />
+                <Run Text="{Binding TotalTunnelsCount}" />
+                <Run Text=" UP" Foreground="{DynamicResource TextSubtleBrush}" FontSize="11" />
+              </TextBlock>
             </StackPanel>
           </Border>
           <Border Grid.Column="2" Classes="kpi" Margin="0,0,12,0">
             <StackPanel Orientation="Horizontal" Spacing="6">
-              <TextBlock Text="Туннели:" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
-              <TextBlock Text="Этап 2" FontSize="12" Foreground="{DynamicResource TextSubtleBrush}" />
+              <TextBlock Text="Ошибки:" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+              <TextBlock Text="{Binding ErrorServersCount}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource StatusErrorBrush}" />
             </StackPanel>
           </Border>
 
           <TextBox Grid.Column="3"
                    Text="{Binding SearchText}"
-                   Watermark="Поиск по slug, имени или адресу…"
-                   MaxWidth="320"
+                   Watermark="Поиск по серверам и туннелям…"
+                   MaxWidth="280"
                    HorizontalAlignment="Left"
                    VerticalAlignment="Center"
                    IsVisible="{Binding IsDashboardActive}" />
 
           <Button Grid.Column="4"
-                  Content="↻ Опросить все"
-                  Margin="8,0"
-                  Command="{Binding ProbeAllServersCommand}"
+                  Content="⬆ Обновить скрипты"
+                  Margin="6,0,0,0"
+                  ToolTip.Tip="Выполнить self-update awg-master на всех серверах"
+                  Command="{Binding SelfUpdateAllServersCommand}"
                   IsEnabled="{Binding !IsBusy}" />
           <Button Grid.Column="5"
+                  Content="↻ Опросить все"
+                  Margin="6,0,0,0"
+                  Command="{Binding ProbeAllServersCommand}"
+                  IsEnabled="{Binding !IsBusy}" />
+          <Button Grid.Column="6"
+                  Content="+ Туннель"
+                  Margin="6,0,0,0"
+                  Command="{Binding AddTunnelCommand}" />
+          <Button Grid.Column="7"
                   Content="+ Сервер"
+                  Margin="6,0,0,0"
                   Classes="accent"
                   Command="{Binding AddServerCommand}" />
         </Grid>
@@ -91,9 +107,11 @@
       <!-- Content Area -->
       <Grid>
         <!-- DASHBOARD -->
-        <Grid IsVisible="{Binding IsDashboardActive}" RowDefinitions="*,Auto,5,210" Margin="14,10">
+        <Grid IsVisible="{Binding IsDashboardActive}" RowDefinitions="Auto,*,5,Auto,*,5,215" Margin="14,8">
+          <TextBlock Grid.Row="0" Text="СЕРВЕРЫ" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" Margin="2,0,0,4" />
+
           <!-- Servers DataGrid -->
-          <DataGrid Grid.Row="0"
+          <DataGrid Grid.Row="1"
                     ItemsSource="{Binding Servers}"
                     SelectedItem="{Binding SelectedServer}"
                     AutoGenerateColumns="False"
@@ -102,9 +120,9 @@
                     CanUserReorderColumns="True"
                     CanUserResizeColumns="True"
                     SelectionMode="Single"
-                    RowHeight="34">
+                    RowHeight="32">
             <DataGrid.Columns>
-              <DataGridTemplateColumn Header="Статус" Width="98">
+              <DataGridTemplateColumn Header="Статус" Width="96">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate x:DataType="vm:ServerItemViewModel">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0">
@@ -120,13 +138,15 @@
               <DataGridTextColumn Header="SSH" Binding="{Binding SshEndpoint}" Width="*" MinWidth="150" />
               <DataGridTextColumn Header="Master" Binding="{Binding MasterVersion}" Width="82" MinWidth="72" />
               <DataGridTextColumn Header="Утилиты" Binding="{Binding ToolsSummary}" Width="96" MinWidth="80" />
-              <DataGridTextColumn Header="WG PubKey" Binding="{Binding WgPublicKeyShort}" Width="120" MinWidth="105" />
-              <DataGridTemplateColumn Header="Действия" Width="136">
+              <DataGridTextColumn Header="WG PubKey" Binding="{Binding WgPublicKeyShort}" Width="118" MinWidth="102" />
+              <DataGridTemplateColumn Header="Действия" Width="162">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate x:CompileBindings="False">
                     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0">
                       <Button Classes="icon-action" Content="↻" ToolTip.Tip="Проверить SSH и awg-master"
                               Command="{Binding $parent[DataGrid].DataContext.ProbeServerCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="⬆" ToolTip.Tip="Обновить awg-master (self-update)"
+                              Command="{Binding $parent[DataGrid].DataContext.SelfUpdateServerCommand}" CommandParameter="{Binding}" />
                       <Button Classes="icon-action" Content="🔑" ToolTip.Tip="Создать/получить WG-ключ сервера"
                               Command="{Binding $parent[DataGrid].DataContext.EnsureWgKeyCommand}" CommandParameter="{Binding}" />
                       <Button Classes="icon-action" Content="✎" ToolTip.Tip="Редактировать"
@@ -140,25 +160,71 @@
             </DataGrid.Columns>
           </DataGrid>
 
-          <!-- Stage 2 Tunnels banner -->
-          <Border Grid.Row="1" Classes="card" Margin="0,8,0,0" Padding="10,6" Background="{DynamicResource SurfaceBannerBrush}">
-            <StackPanel Orientation="Horizontal" Spacing="10">
-              <TextBlock Text="ТУННЕЛИ" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-              <TextBlock Text="Dual-stack WireGuard туннели (IPv4/30 + IPv6/126) будут подключены на Этапе 2."
-                         FontSize="12" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-          </Border>
-
           <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
 
+          <DockPanel Grid.Row="3" Margin="2,4,0,4">
+            <TextBlock DockPanel.Dock="Left" Text="ТУННЕЛИ (DUAL-STACK IPv4/30 + IPv6/126)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Content="↻ Обновить туннели" FontSize="11" Padding="8,2"
+                    Command="{Binding RefreshAllTunnelsCommand}" IsEnabled="{Binding !IsBusy}" />
+          </DockPanel>
+
+          <!-- Tunnels DataGrid -->
+          <DataGrid Grid.Row="4"
+                    ItemsSource="{Binding Tunnels}"
+                    SelectedItem="{Binding SelectedTunnel}"
+                    AutoGenerateColumns="False"
+                    IsReadOnly="True"
+                    GridLinesVisibility="Horizontal"
+                    CanUserReorderColumns="True"
+                    CanUserResizeColumns="True"
+                    SelectionMode="Single"
+                    RowHeight="32">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Статус" Width="90">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:TunnelItemViewModel">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0">
+                      <TextBlock Text="{Binding StatusSymbol}" Foreground="{Binding StatusColor}" FontSize="13" />
+                      <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusColor}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTextColumn Header="Направление" Binding="{Binding DirectionDisplay}" Width="110" />
+              <DataGridTextColumn Header="Тип" Binding="{Binding ProtocolTransportDisplay}" Width="66" />
+              <DataGridTextColumn Header="Интерфейсы (A ↔ B)" Binding="{Binding InterfacePair}" Width="180" MinWidth="150" />
+              <DataGridTextColumn Header="Подсети (v4 · v6)" Binding="{Binding SubnetsDisplay}" Width="*" MinWidth="190" />
+              <DataGridTextColumn Header="Порт" Binding="{Binding PortDisplay}" Width="66" />
+              <DataGridTextColumn Header="Handshake" Binding="{Binding HandshakeDisplay}" Width="86" />
+              <DataGridTextColumn Header="RX / TX" Binding="{Binding TrafficDisplay}" Width="125" />
+              <DataGridTextColumn Header="RTT" Binding="{Binding RttDisplay}" Width="130" />
+              <DataGridTemplateColumn Header="Действия" Width="108">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:CompileBindings="False">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0">
+                      <Button Classes="icon-action" Content="↻" ToolTip.Tip="Обновить статус и пинг"
+                              Command="{Binding $parent[DataGrid].DataContext.RefreshTunnelCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="⚡" ToolTip.Tip="Пинг v4/v6 внутри туннеля"
+                              Command="{Binding $parent[DataGrid].DataContext.PingTunnelCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="🗑" ToolTip.Tip="Удалить туннель с обоих серверов"
+                              Command="{Binding $parent[DataGrid].DataContext.DeleteTunnelCommand}" CommandParameter="{Binding}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+
+          <GridSplitter Grid.Row="5" HorizontalAlignment="Stretch" Background="Transparent" />
+
           <!-- Inspector Tabs -->
-          <TabControl Grid.Row="3" Margin="0,4,0,0">
+          <TabControl Grid.Row="6" Margin="0,4,0,0" SelectedIndex="{Binding InspectorTabIndex}">
             <TabItem Header="Детали сервера">
               <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel Margin="6,8" Spacing="8">
                   <TextBlock Text="Выберите сервер в таблице выше." Foreground="{DynamicResource TextSubtleBrush}" IsVisible="{Binding !HasSelectedServer}" />
                   <Grid IsVisible="{Binding HasSelectedServer}" ColumnDefinitions="140,*,140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="ОС / Ядро:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="ОС:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
                     <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding SelectedServer.OsName}" Margin="0,0,12,6" />
                     <TextBlock Grid.Row="0" Grid.Column="2" Text="Последняя проверка:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
                     <TextBlock Grid.Row="0" Grid.Column="3" Text="{Binding SelectedServer.LastCheckedDisplay}" Margin="0,0,0,6" />
@@ -166,7 +232,11 @@
                     <TextBlock Grid.Row="1" Grid.Column="0" Text="Kernel:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
                     <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedServer.KernelVersion}" Margin="0,0,12,6" />
                     <TextBlock Grid.Row="1" Grid.Column="2" Text="Мастер-скрипт:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
-                    <TextBlock Grid.Row="1" Grid.Column="3" Text="{Binding SelectedServer.MasterVersion}" Margin="0,0,0,6" />
+                    <StackPanel Grid.Row="1" Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+                      <TextBlock Text="{Binding SelectedServer.MasterVersion}" VerticalAlignment="Center" />
+                      <Button Content="Обновить (self-update)" FontSize="11" Padding="8,2"
+                              Command="{Binding SelfUpdateServerCommand}" CommandParameter="{Binding SelectedServer}" />
+                    </StackPanel>
 
                     <TextBlock Grid.Row="2" Grid.Column="0" Text="Адреса:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
                     <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding SelectedServer.Addresses}" TextWrapping="Wrap" Margin="0,0,0,6" />
@@ -183,6 +253,47 @@
                     <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3"
                                Text="{Binding SelectedServer.LastError}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap"
                                IsVisible="{Binding SelectedServer.LastError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </Grid>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Детали туннеля">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="6,8" Spacing="8">
+                  <TextBlock Text="Выберите туннель в таблице выше." Foreground="{DynamicResource TextSubtleBrush}" IsVisible="{Binding !HasSelectedTunnel}" />
+                  <Grid IsVisible="{Binding HasSelectedTunnel}" ColumnDefinitions="130,*,130,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Направление:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding SelectedTunnel.DirectionDisplay}" FontWeight="SemiBold" Margin="0,0,12,6" />
+                    <TextBlock Grid.Row="0" Grid.Column="2" Text="Тип / Порт:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <StackPanel Grid.Row="0" Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+                      <TextBlock Text="{Binding SelectedTunnel.ProtocolTransportDisplay}" />
+                      <TextBlock Text="{Binding SelectedTunnel.PortDisplay}" FontFamily="Consolas,Menlo,monospace" />
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Сторона A (адреса):" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedTunnel.InnerAddressesA}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,12,6" />
+                    <TextBlock Grid.Row="1" Grid.Column="2" Text="Сторона B (адреса):" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="1" Grid.Column="3" Text="{Binding SelectedTunnel.InnerAddressesB}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Статус стороны A:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SelectedTunnel.SideAStatusSummary}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" Margin="0,0,12,6" />
+                    <TextBlock Grid.Row="2" Grid.Column="2" Text="Статус стороны B:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="2" Grid.Column="3" Text="{Binding SelectedTunnel.SideBStatusSummary}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="RTT / Действия:" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,6" />
+                    <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+                      <TextBlock Text="{Binding SelectedTunnel.RttDisplay}" VerticalAlignment="Center" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+                      <Button Content="Обновить статус" Padding="8,2" Command="{Binding RefreshTunnelCommand}" CommandParameter="{Binding SelectedTunnel}" />
+                      <Button Content="Пинг v4/v6" Padding="8,2" Command="{Binding PingTunnelCommand}" CommandParameter="{Binding SelectedTunnel}" />
+                      <Button Content="Удалить туннель" Padding="8,2" Command="{Binding DeleteTunnelCommand}" CommandParameter="{Binding SelectedTunnel}" />
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Ошибка:" Foreground="{DynamicResource TextMutedBrush}"
+                               IsVisible="{Binding SelectedTunnel.LastError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3"
+                               Text="{Binding SelectedTunnel.LastError}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap"
+                               IsVisible="{Binding SelectedTunnel.LastError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                   </Grid>
                 </StackPanel>
               </ScrollViewer>

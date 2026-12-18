@@ -21,15 +21,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly AppDatabase _db;
     private readonly ServerRepository _serverRepo;
     private readonly SettingsRepository _settingsRepo;
+    private readonly TunnelRepository _tunnelRepo;
     private readonly WorkspaceTransferService _transferService;
     private readonly ISshMasterClient _sshClient;
+    private readonly TunnelOrchestrator _tunnelOrchestrator;
     private readonly Action<string> _applyTheme;
 
     private readonly List<ServerItemViewModel> _allServers = [];
+    private readonly List<TunnelItemViewModel> _allTunnels = [];
 
     [ObservableProperty] private AppSection _activeSection = AppSection.Dashboard;
     [ObservableProperty] private string _searchText = string.Empty;
     [ObservableProperty] private ServerItemViewModel? _selectedServer;
+    [ObservableProperty] private TunnelItemViewModel? _selectedTunnel;
+    [ObservableProperty] private int _inspectorTabIndex;
     [ObservableProperty] private string _statusBanner = "Готово";
     [ObservableProperty] private bool _isBusy;
 
@@ -51,11 +56,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _includeSecretsInExport;
 
     public ObservableCollection<ServerItemViewModel> Servers { get; } = [];
+    public ObservableCollection<TunnelItemViewModel> Tunnels { get; } = [];
     public ObservableCollection<CommandLogEntry> CommandLogs { get; } = [];
 
     public int TotalServersCount => _allServers.Count;
     public int OnlineServersCount => _allServers.Count(s => s.Status == ServerStatus.Online);
     public int ErrorServersCount => _allServers.Count(s => s.Status == ServerStatus.Error);
+    public int TotalTunnelsCount => _allTunnels.Count;
+    public int UpTunnelsCount => _allTunnels.Count(t => t.State == TunnelLiveState.Up);
     public string DatabasePath => _db.DbPath;
     public string ManualKeygenCommand => SshKeyService.ManualKeygenCommand;
 
@@ -67,9 +75,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool IsBenchmarksActive => ActiveSection == AppSection.Benchmarks;
     public bool IsSettingsActive => ActiveSection == AppSection.Settings;
     public bool HasSelectedServer => SelectedServer is not null;
+    public bool HasSelectedTunnel => SelectedTunnel is not null;
 
     // UI dialog/clipboard hooks wired by MainWindow code-behind
     public Func<Server, bool, AppSettings, Task<Server?>>? OpenServerEditorAsync { get; set; }
+    public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, AppSettings, Task<Tunnel?>>? OpenTunnelEditorAsync { get; set; }
     public Func<string, Task<bool>>? ConfirmDeleteAsync { get; set; }
     public Func<string, Task>? CopyToClipboardAsync { get; set; }
     public Func<string, Task<string?>>? PickSaveJsonPathAsync { get; set; }
@@ -81,15 +91,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         AppDatabase db,
         ServerRepository serverRepo,
         SettingsRepository settingsRepo,
+        TunnelRepository tunnelRepo,
         WorkspaceTransferService transferService,
         ISshMasterClient sshClient,
+        TunnelOrchestrator tunnelOrchestrator,
         Action<string> applyTheme)
     {
         _db = db;
         _serverRepo = serverRepo;
         _settingsRepo = settingsRepo;
+        _tunnelRepo = tunnelRepo;
         _transferService = transferService;
         _sshClient = sshClient;
+        _tunnelOrchestrator = tunnelOrchestrator;
         _applyTheme = applyTheme;
 
         _sshClient.CommandLogged += OnCommandLogged;
@@ -119,6 +133,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     partial void OnSelectedServerChanged(ServerItemViewModel? value) =>
         OnPropertyChanged(nameof(HasSelectedServer));
 
+    partial void OnSelectedTunnelChanged(TunnelItemViewModel? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedTunnel));
+        if (value is not null && InspectorTabIndex == 0)
+            InspectorTabIndex = 1;
+    }
+
     [RelayCommand]
     private void Navigate(string section)
     {
@@ -146,9 +167,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
             foreach (var s in dbServers)
                 _allServers.Add(new ServerItemViewModel(s, settings.SshUsername));
 
+            var dbTunnels = await _tunnelRepo.GetAllAsync();
+            _allTunnels.Clear();
+            foreach (var t in dbTunnels)
+            {
+                var (slugA, slugB) = ResolveSlugs(t);
+                _allTunnels.Add(new TunnelItemViewModel(t, slugA, slugB));
+            }
+
             ApplyFilter();
             UpdateCounts();
-            StatusBanner = $"Загружено серверов: {_allServers.Count}";
+            StatusBanner = $"Загружено серверов: {_allServers.Count}, туннелей: {_allTunnels.Count}";
         }
         catch (Exception ex)
         {
@@ -201,6 +230,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await _serverRepo.UpsertAsync(updated);
             item.UpdateModel(updated, SshUsername);
+            RefreshTunnelSlugs();
             ApplyFilter();
             UpdateCounts();
             StatusBanner = $"Сервер '{updated.Slug}' обновлён.";
@@ -219,7 +249,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         if (ConfirmDeleteAsync is not null)
         {
-            var confirmed = await ConfirmDeleteAsync($"Удалить сервер '{item.Slug}' ({item.Name})?");
+            var confirmed = await ConfirmDeleteAsync($"Удалить сервер '{item.Slug}' ({item.Name})? Связанные записи туннелей в локальной БД тоже будут удалены.");
             if (!confirmed) return;
         }
 
@@ -227,6 +257,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await _serverRepo.DeleteAsync(item.Id);
             _allServers.Remove(item);
+            _allTunnels.RemoveAll(t => t.Model.ServerAId == item.Id || t.Model.ServerBId == item.Id);
             ApplyFilter();
             UpdateCounts();
             StatusBanner = $"Сервер '{item.Slug}' удалён.";
@@ -301,7 +332,55 @@ public sealed partial class MainWindowViewModel : ObservableObject
         try
         {
             await Task.WhenAll(_allServers.Select(ProbeServerAsync));
-            StatusBanner = $"Опрос завершён: {OnlineServersCount}/{TotalServersCount} онлайн.";
+            if (_allTunnels.Count > 0)
+                await RefreshAllTunnelsCoreAsync();
+            StatusBanner = $"Опрос завершён: серверы {OnlineServersCount}/{TotalServersCount}, туннели {UpTunnelsCount}/{TotalTunnelsCount} UP.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task SelfUpdateServerAsync(ServerItemViewModel? item)
+    {
+        item ??= SelectedServer;
+        if (item is null) return;
+
+        var settings = BuildCurrentSettings();
+        var sshErrors = ServerValidator.ValidateSshSettings(settings);
+        if (sshErrors.Count > 0)
+        {
+            item.LastError = string.Join(" ", sshErrors);
+            StatusBanner = item.LastError;
+            return;
+        }
+
+        try
+        {
+            StatusBanner = $"[{item.Slug}] Обновление awg-master...";
+            var res = await _sshClient.SelfUpdateAsync(item.Model, settings);
+            await ProbeServerAsync(item);
+            StatusBanner = $"[{item.Slug}] awg-master обновлён: {res.PreviousVersion} → {res.NewVersion}";
+        }
+        catch (Exception ex)
+        {
+            item.LastError = ex.Message;
+            StatusBanner = $"[{item.Slug}] Ошибка self-update: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task SelfUpdateAllServersAsync()
+    {
+        if (_allServers.Count == 0) return;
+        IsBusy = true;
+        StatusBanner = $"Обновление awg-master на {_allServers.Count} серверах...";
+        try
+        {
+            await Task.WhenAll(_allServers.Select(SelfUpdateServerAsync));
+            StatusBanner = "Обновление awg-master завершено (проверьте лог команд).";
         }
         finally
         {
@@ -343,6 +422,211 @@ public sealed partial class MainWindowViewModel : ObservableObject
             item.LastError = ex.Message;
             StatusBanner = $"[{item.Slug}] Ошибка WG-ключа: {ex.Message}";
         }
+    }
+
+    [RelayCommand]
+    private async Task AddTunnelAsync()
+    {
+        if (OpenTunnelEditorAsync is null) return;
+        if (_allServers.Count < 2)
+        {
+            StatusBanner = "Для создания туннеля нужно минимум 2 сервера.";
+            return;
+        }
+
+        var servers = _allServers.Select(s => s.Model).ToList();
+        var tunnels = _allTunnels.Select(t => t.Model).ToList();
+        var created = await OpenTunnelEditorAsync(servers, tunnels, BuildCurrentSettings());
+        if (created is null) return;
+
+        var (slugA, slugB) = ResolveSlugs(created);
+        var vm = new TunnelItemViewModel(created, slugA, slugB);
+        _allTunnels.Add(vm);
+        ApplyFilter();
+        SelectedTunnel = vm;
+        InspectorTabIndex = 1;
+        UpdateCounts();
+        StatusBanner = $"Туннель {vm.DirectionDisplay} ({vm.InterfacePair}) создан.";
+
+        await RefreshTunnelAsync(vm);
+    }
+
+    [RelayCommand]
+    private async Task RefreshTunnelAsync(TunnelItemViewModel? item)
+    {
+        item ??= SelectedTunnel;
+        if (item is null) return;
+
+        var serverA = _allServers.FirstOrDefault(s => s.Id == item.Model.ServerAId)?.Model;
+        var serverB = _allServers.FirstOrDefault(s => s.Id == item.Model.ServerBId)?.Model;
+        if (serverA is null || serverB is null)
+        {
+            item.State = TunnelLiveState.Error;
+            item.LastError = "Один из серверов туннеля не найден.";
+            UpdateCounts();
+            return;
+        }
+
+        var settings = BuildCurrentSettings();
+        item.State = TunnelLiveState.Checking;
+        item.LastError = null;
+        UpdateCounts();
+
+        try
+        {
+            var taskA = _sshClient.GetWgStatusAsync(serverA, settings);
+            var taskB = _sshClient.GetWgStatusAsync(serverB, settings);
+            await Task.WhenAll(taskA, taskB);
+
+            var ifaceA = taskA.Result.Interfaces.FirstOrDefault(i => i.InterfaceName == item.Model.InterfaceA);
+            var ifaceB = taskB.Result.Interfaces.FirstOrDefault(i => i.InterfaceName == item.Model.InterfaceB);
+            item.ApplyLiveStatus(ifaceA, ifaceB);
+
+            if (ifaceA is not null && ifaceB is not null)
+            {
+                var ping = await _tunnelOrchestrator.PingTunnelAsync(item.Model, serverA, settings);
+                item.ApplyPingSummary(ping);
+                if (ping.Ipv4?.Reachable == true || ping.Ipv6?.Reachable == true)
+                    item.State = TunnelLiveState.Up;
+            }
+            StatusBanner = $"[{item.DirectionDisplay}] {item.StatusText} ({item.RttDisplay})";
+        }
+        catch (Exception ex)
+        {
+            item.State = TunnelLiveState.Error;
+            item.LastError = ex.Message;
+            StatusBanner = $"[{item.DirectionDisplay}] Ошибка опроса: {ex.Message}";
+        }
+        finally
+        {
+            UpdateCounts();
+        }
+    }
+
+    [RelayCommand]
+    private async Task PingTunnelAsync(TunnelItemViewModel? item)
+    {
+        item ??= SelectedTunnel;
+        if (item is null) return;
+
+        var serverA = _allServers.FirstOrDefault(s => s.Id == item.Model.ServerAId)?.Model;
+        if (serverA is null) return;
+
+        try
+        {
+            StatusBanner = $"[{item.DirectionDisplay}] Пинг IPv4/IPv6...";
+            var ping = await _tunnelOrchestrator.PingTunnelAsync(item.Model, serverA, BuildCurrentSettings());
+            item.ApplyPingSummary(ping);
+            StatusBanner = $"[{item.DirectionDisplay}] RTT: {item.RttDisplay}";
+        }
+        catch (Exception ex)
+        {
+            item.LastError = ex.Message;
+            StatusBanner = $"[{item.DirectionDisplay}] Ошибка пинга: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteTunnelAsync(TunnelItemViewModel? item)
+    {
+        item ??= SelectedTunnel;
+        if (item is null) return;
+
+        if (ConfirmDeleteAsync is not null)
+        {
+            var confirmed = await ConfirmDeleteAsync($"Удалить туннель {item.DirectionDisplay} ({item.InterfacePair}) с обоих серверов?");
+            if (!confirmed) return;
+        }
+
+        var serverA = _allServers.FirstOrDefault(s => s.Id == item.Model.ServerAId)?.Model;
+        var serverB = _allServers.FirstOrDefault(s => s.Id == item.Model.ServerBId)?.Model;
+
+        try
+        {
+            var warnings = await _tunnelOrchestrator.DeleteTunnelAsync(item.Model, serverA, serverB, BuildCurrentSettings());
+            _allTunnels.Remove(item);
+            ApplyFilter();
+            UpdateCounts();
+
+            StatusBanner = warnings.Count == 0
+                ? $"Туннель {item.InterfacePair} удалён."
+                : $"Туннель удалён из БД с предупреждениями: {string.Join("; ", warnings)}";
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Ошибка удаления туннеля: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task RefreshAllTunnelsAsync()
+    {
+        if (_allTunnels.Count == 0) return;
+        IsBusy = true;
+        try
+        {
+            await RefreshAllTunnelsCoreAsync();
+            StatusBanner = $"Туннели обновлены: {UpTunnelsCount}/{TotalTunnelsCount} UP.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task RefreshAllTunnelsCoreAsync()
+    {
+        var settings = BuildCurrentSettings();
+        var serverIds = _allTunnels
+            .SelectMany(t => new[] { t.Model.ServerAId, t.Model.ServerBId })
+            .Distinct()
+            .ToList();
+
+        var statusByServer = new Dictionary<Guid, WgStatusResult>();
+        var errorsByServer = new Dictionary<Guid, string>();
+
+        await Task.WhenAll(serverIds.Select(async id =>
+        {
+            var srv = _allServers.FirstOrDefault(s => s.Id == id)?.Model;
+            if (srv is null) return;
+            try
+            {
+                var st = await _sshClient.GetWgStatusAsync(srv, settings);
+                lock (statusByServer) statusByServer[id] = st;
+            }
+            catch (Exception ex)
+            {
+                lock (errorsByServer) errorsByServer[id] = ex.Message;
+            }
+        }));
+
+        foreach (var t in _allTunnels)
+        {
+            if (errorsByServer.TryGetValue(t.Model.ServerAId, out var errA))
+            {
+                t.State = TunnelLiveState.Error;
+                t.LastError = errA;
+                continue;
+            }
+            if (errorsByServer.TryGetValue(t.Model.ServerBId, out var errB))
+            {
+                t.State = TunnelLiveState.Error;
+                t.LastError = errB;
+                continue;
+            }
+
+            WgInterfaceStatus? ifaceA = null;
+            WgInterfaceStatus? ifaceB = null;
+            if (statusByServer.TryGetValue(t.Model.ServerAId, out var stA))
+                ifaceA = stA.Interfaces.FirstOrDefault(i => i.InterfaceName == t.Model.InterfaceA);
+            if (statusByServer.TryGetValue(t.Model.ServerBId, out var stB))
+                ifaceB = stB.Interfaces.FirstOrDefault(i => i.InterfaceName == t.Model.InterfaceB);
+
+            t.LastError = null;
+            t.ApplyLiveStatus(ifaceA, ifaceB);
+        }
+
+        UpdateCounts();
     }
 
     [RelayCommand]
@@ -467,7 +751,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var json = await File.ReadAllTextAsync(path);
             var summary = await _transferService.ImportFromJsonAsync(json);
             await LoadAsync();
-            StatusBanner = $"Импорт: +{summary.ServersAdded} добавлено, {summary.ServersUpdated} обновлено, {summary.SkippedInvalid} пропущено.";
+            StatusBanner = $"Импорт: +{summary.ServersAdded}/{summary.ServersUpdated} серверов, +{summary.TunnelsAdded}/{summary.TunnelsUpdated} туннелей, {summary.SkippedInvalid} пропущено.";
         }
         catch (Exception ex)
         {
@@ -525,9 +809,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    private (string SlugA, string SlugB) ResolveSlugs(Tunnel t)
+    {
+        var slugA = _allServers.FirstOrDefault(s => s.Id == t.ServerAId)?.Slug ?? "?";
+        var slugB = _allServers.FirstOrDefault(s => s.Id == t.ServerBId)?.Slug ?? "?";
+        return (slugA, slugB);
+    }
+
+    private void RefreshTunnelSlugs()
+    {
+        foreach (var t in _allTunnels)
+        {
+            var (a, b) = ResolveSlugs(t.Model);
+            t.UpdateServerSlugs(a, b);
+        }
+    }
+
     private void ApplyFilter()
     {
-        var selectedId = SelectedServer?.Id;
+        var selectedServerId = SelectedServer?.Id;
+        var selectedTunnelId = SelectedTunnel?.Id;
         var query = SearchText.Trim();
 
         Servers.Clear();
@@ -542,10 +843,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
             }
         }
 
-        if (selectedId.HasValue)
-            SelectedServer = Servers.FirstOrDefault(x => x.Id == selectedId.Value) ?? Servers.FirstOrDefault();
-        else if (SelectedServer is null)
-            SelectedServer = Servers.FirstOrDefault();
+        Tunnels.Clear();
+        foreach (var t in _allTunnels.OrderBy(x => x.Model.SubnetIndex))
+        {
+            if (string.IsNullOrEmpty(query) ||
+                t.DirectionDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                t.InterfacePair.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                t.SubnetsDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                t.CommentDisplay.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                Tunnels.Add(t);
+            }
+        }
+
+        SelectedServer = selectedServerId.HasValue
+            ? Servers.FirstOrDefault(x => x.Id == selectedServerId.Value) ?? Servers.FirstOrDefault()
+            : Servers.FirstOrDefault();
+
+        SelectedTunnel = selectedTunnelId.HasValue
+            ? Tunnels.FirstOrDefault(x => x.Id == selectedTunnelId.Value) ?? Tunnels.FirstOrDefault()
+            : Tunnels.FirstOrDefault();
     }
 
     private void UpdateCounts()
@@ -553,6 +870,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(TotalServersCount));
         OnPropertyChanged(nameof(OnlineServersCount));
         OnPropertyChanged(nameof(ErrorServersCount));
+        OnPropertyChanged(nameof(TotalTunnelsCount));
+        OnPropertyChanged(nameof(UpTunnelsCount));
     }
 
     private void OnCommandLogged(CommandLogEntry entry)

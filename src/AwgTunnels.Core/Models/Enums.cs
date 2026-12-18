@@ -23,7 +23,8 @@ public enum TunnelProtocol
 public enum TransportAddressFamily
 {
     Ipv4 = 0,
-    Ipv6 = 1
+    Ipv6 = 1,
+    Domain = 2
 }
 
 public enum TunnelDirection
@@ -31,4 +32,14 @@ public enum TunnelDirection
     AToB = 0,
     BToA = 1,
     Bidirectional = 2
+}
+
+public enum TunnelLiveState
+{
+    Unknown = 0,
+    Checking = 1,
+    Up = 2,
+    Stale = 3,
+    Down = 4,
+    Error = 5
 }

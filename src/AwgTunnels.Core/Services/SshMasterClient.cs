@@ -7,38 +7,134 @@ namespace AwgTunnels.Core.Services;
 
 public sealed class SshMasterClient : ISshMasterClient
 {
-    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(20);
 
     public event Action<CommandLogEntry>? CommandLogged;
 
     public async Task<ServerInfoResult> ProbeServerAsync(Server server, AppSettings settings, CancellationToken ct = default)
     {
-        var args = "info --json";
-        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args, ct);
-
-        if (string.IsNullOrWhiteSpace(stdout))
-            throw new InvalidOperationException($"Command failed (exit {exitCode}): {stderr.Trim()}");
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, "info --json", ct);
+        EnsureStdout(stdout, stderr, exitCode);
 
         var result = MasterScriptParser.ParseInfo(stdout);
         if (!result.Ok)
             throw new InvalidOperationException(result.Error ?? $"Master script returned ok=false (exit {exitCode}).");
+        return result;
+    }
 
+    public async Task<SelfUpdateResult> SelfUpdateAsync(
+        Server server,
+        AppSettings settings,
+        string? refName = null,
+        CancellationToken ct = default)
+    {
+        var args = new StringBuilder("self-update");
+        if (!string.IsNullOrWhiteSpace(refName))
+            args.Append(" --ref ").Append(ShellQuote(refName.Trim()));
+        args.Append(" --json");
+
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args.ToString(), ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseSelfUpdate(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"Self-update failed (exit {exitCode}).");
         return result;
     }
 
     public async Task<WgKeyEnsureResult> EnsureWgKeyAsync(Server server, AppSettings settings, CancellationToken ct = default)
     {
-        var args = "wg key-ensure --json";
-        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args, ct);
-
-        if (string.IsNullOrWhiteSpace(stdout))
-            throw new InvalidOperationException($"Command failed (exit {exitCode}): {stderr.Trim()}");
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, "wg key-ensure --json", ct);
+        EnsureStdout(stdout, stderr, exitCode);
 
         var result = MasterScriptParser.ParseWgKeyEnsure(stdout);
         if (!result.Ok)
             throw new InvalidOperationException(result.Error ?? $"Master script returned ok=false (exit {exitCode}).");
-
         return result;
+    }
+
+    public async Task<WgCreateResult> CreateWgInterfaceAsync(
+        Server server,
+        AppSettings settings,
+        WgCreateRequest request,
+        CancellationToken ct = default)
+    {
+        var args = new StringBuilder("wg create");
+        args.Append(" --iface ").Append(ShellQuote(request.InterfaceName));
+        args.Append(" --ipv4 ").Append(ShellQuote(request.LocalIpv4Cidr));
+        args.Append(" --ipv6 ").Append(ShellQuote(request.LocalIpv6Cidr));
+        args.Append(" --peer-pubkey ").Append(ShellQuote(request.PeerPublicKey));
+        args.Append(" --peer-ipv4 ").Append(ShellQuote(request.PeerIpv4Allowed));
+        args.Append(" --peer-ipv6 ").Append(ShellQuote(request.PeerIpv6Allowed));
+
+        if (request.ListenPort.HasValue && request.ListenPort.Value > 0)
+            args.Append(" --listen-port ").Append(request.ListenPort.Value);
+
+        if (!string.IsNullOrWhiteSpace(request.Endpoint))
+            args.Append(" --endpoint ").Append(ShellQuote(request.Endpoint.Trim()));
+
+        args.Append(" --keepalive ").Append(request.KeepaliveSeconds);
+        if (request.Force)
+            args.Append(" --force");
+        args.Append(" --json");
+
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args.ToString(), ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgCreate(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"wg create failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<WgDeleteResult> DeleteWgInterfaceAsync(
+        Server server,
+        AppSettings settings,
+        string interfaceName,
+        CancellationToken ct = default)
+    {
+        var args = $"wg delete --iface {ShellQuote(interfaceName)} --json";
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args, ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgDelete(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"wg delete failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<WgStatusResult> GetWgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default)
+    {
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, "wg status --json", ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgStatus(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"wg status failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<PingResult> PingAsync(
+        Server server,
+        AppSettings settings,
+        string targetIp,
+        int count = 2,
+        CancellationToken ct = default)
+    {
+        var args = $"ping --target {ShellQuote(targetIp.Trim())} --count {Math.Clamp(count, 1, 10)} --timeout 2 --json";
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args, ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParsePing(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"ping failed (exit {exitCode}).");
+        return result;
+    }
+
+    private static void EnsureStdout(string stdout, string stderr, int exitCode)
+    {
+        if (string.IsNullOrWhiteSpace(stdout))
+            throw new InvalidOperationException($"Command failed (exit {exitCode}): {stderr.Trim()}");
     }
 
     private async Task<(int ExitCode, string Stdout, string Stderr)> ExecuteMasterCommandAsync(

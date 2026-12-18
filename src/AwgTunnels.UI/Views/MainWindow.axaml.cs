@@ -3,6 +3,7 @@ using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using AwgTunnels.Core.Models;
 using AwgTunnels.Core.Services;
+using AwgTunnels.Core.Storage;
 using AwgTunnels.UI.ViewModels;
 
 namespace AwgTunnels.UI.Views;
@@ -20,6 +21,7 @@ public partial class MainWindow : Window
         if (DataContext is not MainWindowViewModel vm) return;
 
         vm.OpenServerEditorAsync = OpenServerEditorAsync;
+        vm.OpenTunnelEditorAsync = OpenTunnelEditorAsync;
         vm.ConfirmDeleteAsync = ConfirmDeleteAsync;
         vm.CopyToClipboardAsync = text => Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
         vm.PickSaveJsonPathAsync = PickSaveJsonPathAsync;
@@ -35,13 +37,29 @@ public partial class MainWindow : Window
         return await dialog.ShowDialog<Server?>(this);
     }
 
+    private async Task<Tunnel?> OpenTunnelEditorAsync(
+        IReadOnlyList<Server> servers,
+        IReadOnlyList<Tunnel> existingTunnels,
+        AppSettings settings)
+    {
+        var db = new AppDatabase();
+        var serverRepo = new ServerRepository(db);
+        var tunnelRepo = new TunnelRepository(db);
+        var sshClient = new SshMasterClient();
+        var orchestrator = new TunnelOrchestrator(sshClient, serverRepo, tunnelRepo);
+
+        var editorVm = new TunnelEditorViewModel(servers, existingTunnels, settings, orchestrator);
+        var dialog = new TunnelEditorWindow { DataContext = editorVm };
+        return await dialog.ShowDialog<Tunnel?>(this);
+    }
+
     private async Task<bool> ConfirmDeleteAsync(string message)
     {
         var dialog = new Window
         {
             Title = "Подтверждение",
-            Width = 380,
-            Height = 150,
+            Width = 400,
+            Height = 160,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             CanResize = false
         };

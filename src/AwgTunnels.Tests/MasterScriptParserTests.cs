@@ -8,12 +8,12 @@ public sealed class MasterScriptParserTests
     [Fact]
     public void ParseInfo_ValidJson_ParsesAllFields()
     {
-        var json = """{"ok":true,"version":"0.2.0","hostname":"de1","os":"Ubuntu 24.04.5 LTS","kernel":"6.8.0","tools":{"wg":true,"wg_quick":true,"awg":false,"iperf3":true},"wg_public_key":"abc123="}""";
+        var json = """{"ok":true,"version":"0.3.0","hostname":"de1","os":"Ubuntu 24.04.5 LTS","kernel":"6.8.0","tools":{"wg":true,"wg_quick":true,"awg":false,"iperf3":true},"wg_public_key":"abc123="}""";
 
         var res = MasterScriptParser.ParseInfo(json);
 
         Assert.True(res.Ok);
-        Assert.Equal("0.2.0", res.Version);
+        Assert.Equal("0.3.0", res.Version);
         Assert.Equal("de1", res.Hostname);
         Assert.Equal("Ubuntu 24.04.5 LTS", res.Os);
         Assert.Equal("6.8.0", res.Kernel);
@@ -29,13 +29,24 @@ public sealed class MasterScriptParserTests
     public void ParseInfo_WithNoisyPrefix_ExtractsJsonLine()
     {
         var output = "warning: some motd line\n" +
-                     """{"ok":true,"version":"0.2.0","hostname":"nl1","os":"Ubuntu 24.04","kernel":"6.8","tools":{"wg":false,"wg_quick":false,"awg":false,"iperf3":false},"wg_public_key":null}""";
+                     """{"ok":true,"version":"0.3.0","hostname":"nl1","os":"Ubuntu 24.04","kernel":"6.8","tools":{"wg":false,"wg_quick":false,"awg":false,"iperf3":false},"wg_public_key":null}""";
 
         var res = MasterScriptParser.ParseInfo(output);
 
         Assert.True(res.Ok);
         Assert.Equal("nl1", res.Hostname);
         Assert.Null(res.WgPublicKey);
+    }
+
+    [Fact]
+    public void ParseSelfUpdate_ValidJson_ParsesVersions()
+    {
+        var json = """{"ok":true,"previous_version":"0.2.0","new_version":"0.3.0"}""";
+        var res = MasterScriptParser.ParseSelfUpdate(json);
+
+        Assert.True(res.Ok);
+        Assert.Equal("0.2.0", res.PreviousVersion);
+        Assert.Equal("0.3.0", res.NewVersion);
     }
 
     [Fact]
@@ -59,5 +70,57 @@ public sealed class MasterScriptParserTests
         Assert.True(res.Ok);
         Assert.True(res.Created);
         Assert.Equal("pubkeyXYZ=", res.PublicKey);
+    }
+
+    [Fact]
+    public void ParseWgCreateAndDelete_ValidJson_ParsesFields()
+    {
+        var create = MasterScriptParser.ParseWgCreate(
+            """{"ok":true,"iface":"wg-nl1-4o1","listen_port":51820,"public_key":"pubA="}""");
+        Assert.True(create.Ok);
+        Assert.Equal("wg-nl1-4o1", create.InterfaceName);
+        Assert.Equal(51820, create.ListenPort);
+        Assert.Equal("pubA=", create.PublicKey);
+
+        var del = MasterScriptParser.ParseWgDelete(
+            """{"ok":true,"iface":"wg-nl1-4o1","deleted":true}""");
+        Assert.True(del.Ok);
+        Assert.True(del.Deleted);
+    }
+
+    [Fact]
+    public void ParseWgStatus_MultiInterfaceAndPeer_ParsesCorrectly()
+    {
+        var json = """{"ok":true,"wg_installed":true,"interfaces":[{"iface":"wg-nl1-4o1","public_key":"pubA=","listen_port":51820,"peers":[{"public_key":"pubB=","endpoint":"5.6.7.8:51820","allowed_ips":"10.200.0.2/32,fd42::2/128","latest_handshake_unix":1766090000,"rx_bytes":1024,"tx_bytes":2048,"keepalive":25}]},{"iface":"wg-us1-6i1","public_key":"pubA=","listen_port":51821,"peers":[]}]}""";
+
+        var res = MasterScriptParser.ParseWgStatus(json);
+
+        Assert.True(res.Ok);
+        Assert.True(res.WgInstalled);
+        Assert.Equal(2, res.Interfaces.Count);
+        Assert.Equal("wg-nl1-4o1", res.Interfaces[0].InterfaceName);
+        Assert.Single(res.Interfaces[0].Peers);
+        Assert.Equal("5.6.7.8:51820", res.Interfaces[0].Peers[0].Endpoint);
+        Assert.Equal(1024, res.Interfaces[0].Peers[0].RxBytes);
+        Assert.Equal(2048, res.Interfaces[0].Peers[0].TxBytes);
+        Assert.Equal(51821, res.Interfaces[1].ListenPort);
+    }
+
+    [Fact]
+    public void ParsePing_ReachableAndUnreachable_ParsesCorrectly()
+    {
+        var ok = MasterScriptParser.ParsePing(
+            """{"ok":true,"target":"10.200.0.2","reachable":true,"avg_rtt_ms":21.4,"packet_loss_pct":0}""");
+        Assert.True(ok.Ok);
+        Assert.True(ok.Reachable);
+        Assert.Equal(21.4, ok.AvgRttMs);
+        Assert.Equal(0, ok.PacketLossPct);
+
+        var fail = MasterScriptParser.ParsePing(
+            """{"ok":true,"target":"fd42::2","reachable":false,"avg_rtt_ms":null,"packet_loss_pct":100}""");
+        Assert.True(fail.Ok);
+        Assert.False(fail.Reachable);
+        Assert.Null(fail.AvgRttMs);
+        Assert.Equal(100, fail.PacketLossPct);
     }
 }

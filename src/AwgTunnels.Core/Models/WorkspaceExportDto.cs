@@ -13,6 +13,8 @@ public sealed class ImportSummary
 {
     public int ServersAdded { get; set; }
     public int ServersUpdated { get; set; }
+    public int TunnelsAdded { get; set; }
+    public int TunnelsUpdated { get; set; }
     public bool SettingsUpdated { get; set; }
     public int SkippedInvalid { get; set; }
 }

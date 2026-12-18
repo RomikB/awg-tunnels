@@ -23,15 +23,19 @@ public partial class App : Application
             var db = new AppDatabase();
             var serverRepo = new ServerRepository(db);
             var settingsRepo = new SettingsRepository(db);
-            var transferService = new WorkspaceTransferService(serverRepo, settingsRepo);
+            var tunnelRepo = new TunnelRepository(db);
+            var transferService = new WorkspaceTransferService(serverRepo, settingsRepo, tunnelRepo);
             var sshClient = new SshMasterClient();
+            var tunnelOrchestrator = new TunnelOrchestrator(sshClient, serverRepo, tunnelRepo);
 
             var vm = new MainWindowViewModel(
                 db,
                 serverRepo,
                 settingsRepo,
+                tunnelRepo,
                 transferService,
                 sshClient,
+                tunnelOrchestrator,
                 ApplyTheme);
 
             var mainWindow = new MainWindow

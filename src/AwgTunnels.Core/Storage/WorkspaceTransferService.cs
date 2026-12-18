@@ -6,7 +6,8 @@ namespace AwgTunnels.Core.Storage;
 
 public sealed class WorkspaceTransferService(
     ServerRepository serverRepo,
-    SettingsRepository settingsRepo)
+    SettingsRepository settingsRepo,
+    TunnelRepository? tunnelRepo = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -25,6 +26,7 @@ public sealed class WorkspaceTransferService(
         }
 
         var servers = await serverRepo.GetAllAsync(ct);
+        var tunnels = tunnelRepo is not null ? await tunnelRepo.GetAllAsync(ct) : [];
 
         var dto = new WorkspaceExportDto
         {
@@ -32,7 +34,7 @@ public sealed class WorkspaceTransferService(
             ExportedUtc = DateTimeOffset.UtcNow,
             Settings = settings,
             Servers = servers.Select(s => s.Clone()).ToList(),
-            Tunnels = []
+            Tunnels = tunnels.Select(t => t.Clone()).ToList()
         };
 
         return JsonSerializer.Serialize(dto, JsonOptions);
@@ -62,6 +64,8 @@ public sealed class WorkspaceTransferService(
             summary.SettingsUpdated = true;
         }
 
+        var serverIdMap = new Dictionary<Guid, Guid>();
+
         if (dto.Servers is not null)
         {
             foreach (var incoming in dto.Servers)
@@ -73,6 +77,7 @@ public sealed class WorkspaceTransferService(
                     continue;
                 }
 
+                var originalId = incoming.Id;
                 var existing = await serverRepo.GetBySlugAsync(incoming.Slug, ct);
                 if (existing is not null)
                 {
@@ -90,6 +95,41 @@ public sealed class WorkspaceTransferService(
                     await serverRepo.UpsertAsync(incoming, ct);
                     summary.ServersAdded++;
                 }
+
+                if (originalId != Guid.Empty)
+                    serverIdMap[originalId] = incoming.Id;
+            }
+        }
+
+        if (tunnelRepo is not null && dto.Tunnels is not null)
+        {
+            var existingServerIds = (await serverRepo.GetAllAsync(ct)).Select(s => s.Id).ToHashSet();
+
+            foreach (var incoming in dto.Tunnels)
+            {
+                var mappedA = serverIdMap.TryGetValue(incoming.ServerAId, out var a) ? a : incoming.ServerAId;
+                var mappedB = serverIdMap.TryGetValue(incoming.ServerBId, out var b) ? b : incoming.ServerBId;
+
+                if (mappedA == mappedB ||
+                    !existingServerIds.Contains(mappedA) ||
+                    !existingServerIds.Contains(mappedB) ||
+                    string.IsNullOrWhiteSpace(incoming.InterfaceA) ||
+                    string.IsNullOrWhiteSpace(incoming.InterfaceB))
+                {
+                    summary.SkippedInvalid++;
+                    continue;
+                }
+
+                incoming.ServerAId = mappedA;
+                incoming.ServerBId = mappedB;
+                incoming.Id = incoming.Id == Guid.Empty ? Guid.NewGuid() : incoming.Id;
+
+                var existingTunnel = await tunnelRepo.GetByIdAsync(incoming.Id, ct);
+                await tunnelRepo.UpsertAsync(incoming, ct);
+                if (existingTunnel is not null)
+                    summary.TunnelsUpdated++;
+                else
+                    summary.TunnelsAdded++;
             }
         }
 

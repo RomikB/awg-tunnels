@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using AwgTunnels.Core.Models;
 
 namespace AwgTunnels.Core.Services;
@@ -27,7 +28,12 @@ public static class TunnelAllocator
         ISet<string>? existingNamesB = null)
     {
         var proto = protocol == TunnelProtocol.AmneziaWg ? "awg" : "wg";
-        var af = transportFamily == TransportAddressFamily.Ipv6 ? "6" : "4";
+        var af = transportFamily switch
+        {
+            TransportAddressFamily.Ipv6 => "6",
+            TransportAddressFamily.Domain => "d",
+            _ => "4"
+        };
         var (dirA, dirB) = direction switch
         {
             TunnelDirection.AToB => ("o", "i"),
@@ -120,6 +126,27 @@ public static class TunnelAllocator
         }
 
         throw new InvalidOperationException($"No free ports left in range {rangeStart}-{rangeEnd}.");
+    }
+
+    public static int AllocateRandomPort(int rangeStart, int rangeEnd, ISet<int> usedPorts, int? excludePort = null)
+    {
+        if (rangeStart < 1 || rangeEnd > 65535 || rangeStart > rangeEnd)
+            throw new ArgumentException("Invalid UDP port range.");
+
+        var free = new List<int>();
+        for (var port = rangeStart; port <= rangeEnd; port++)
+        {
+            if (!usedPorts.Contains(port))
+                free.Add(port);
+        }
+
+        if (free.Count == 0)
+            throw new InvalidOperationException($"No free ports left in range {rangeStart}-{rangeEnd}.");
+
+        if (excludePort.HasValue && free.Count > 1)
+            free.Remove(excludePort.Value);
+
+        return free[RandomNumberGenerator.GetInt32(free.Count)];
     }
 
     private static string SanitizePeerSlug(string slug, int fixedNonIdxChars)

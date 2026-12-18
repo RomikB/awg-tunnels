@@ -20,4 +20,37 @@ public sealed class Tunnel
     public int ListenPort { get; set; }
     public string? Comment { get; set; }
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
+
+    public string Ipv4AHost => StripCidr(Ipv4A);
+    public string Ipv4BHost => StripCidr(Ipv4B);
+    public string Ipv6AHost => StripCidr(Ipv6A);
+    public string Ipv6BHost => StripCidr(Ipv6B);
+
+    public Tunnel Clone() => new()
+    {
+        Id = Id,
+        ServerAId = ServerAId,
+        ServerBId = ServerBId,
+        Protocol = Protocol,
+        TransportFamily = TransportFamily,
+        Direction = Direction,
+        InterfaceA = InterfaceA,
+        InterfaceB = InterfaceB,
+        SubnetIndex = SubnetIndex,
+        Ipv4Subnet = Ipv4Subnet,
+        Ipv4A = Ipv4A,
+        Ipv4B = Ipv4B,
+        Ipv6Subnet = Ipv6Subnet,
+        Ipv6A = Ipv6A,
+        Ipv6B = Ipv6B,
+        ListenPort = ListenPort,
+        Comment = Comment,
+        CreatedUtc = CreatedUtc
+    };
+
+    public static string StripCidr(string cidr)
+    {
+        var slash = cidr.IndexOf('/');
+        return slash > 0 ? cidr[..slash].Trim() : cidr.Trim();
+    }
 }

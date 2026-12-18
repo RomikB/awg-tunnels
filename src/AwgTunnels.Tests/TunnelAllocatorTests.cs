@@ -23,6 +23,22 @@ public sealed class TunnelAllocatorTests
     }
 
     [Fact]
+    public void GenerateInterfaceNames_WireGuardDomainAToB_UsesDSuffix()
+    {
+        var (a, b) = TunnelAllocator.GenerateInterfaceNames(
+            TunnelProtocol.WireGuard,
+            "de1",
+            "nl1",
+            TransportAddressFamily.Domain,
+            TunnelDirection.AToB);
+
+        Assert.Equal("wg-nl1-do1", a);
+        Assert.Equal("wg-de1-di1", b);
+        Assert.True(a.Length <= TunnelAllocator.MaxLinuxInterfaceLength);
+        Assert.True(b.Length <= TunnelAllocator.MaxLinuxInterfaceLength);
+    }
+
+    [Fact]
     public void GenerateInterfaceNames_DuplicateExists_IncrementsIndex()
     {
         var existingA = new HashSet<string> { "wg-nl1-4o1" };
@@ -96,5 +112,16 @@ public sealed class TunnelAllocatorTests
     {
         var port = TunnelAllocator.AllocatePort(51820, 51825, new HashSet<int> { 51820, 51821, 51823 });
         Assert.Equal(51822, port);
+    }
+
+    [Fact]
+    public void AllocateRandomPort_AvoidsUsedAndExcludedPorts()
+    {
+        var used = new HashSet<int> { 51820, 51822 };
+        var port = TunnelAllocator.AllocateRandomPort(51820, 51823, used, excludePort: 51821);
+        Assert.Equal(51823, port);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            TunnelAllocator.AllocateRandomPort(51820, 51821, new HashSet<int> { 51820, 51821 }));
     }
 }

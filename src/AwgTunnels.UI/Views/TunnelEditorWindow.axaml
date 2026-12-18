@@ -1,0 +1,107 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AwgTunnels.UI.ViewModels"
+        xmlns:models="using:AwgTunnels.Core.Models"
+        x:Class="AwgTunnels.UI.Views.TunnelEditorWindow"
+        x:DataType="vm:TunnelEditorViewModel"
+        Title="Создать WireGuard-туннель"
+        Width="620"
+        Height="560"
+        MinWidth="540"
+        MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+  <DockPanel Margin="16">
+    <!-- Footer -->
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+      <Border Classes="card" IsVisible="{Binding HasValidationMessage}" BorderBrush="{DynamicResource StatusErrorBrush}">
+        <TextBlock Text="{Binding ValidationMessage}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" FontSize="12" />
+      </Border>
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Grid.Column="0" Text="При ошибке на втором сервере первый откатывается автоматически."
+                   FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap" />
+        <Button Grid.Column="1" Content="Отмена" Margin="0,0,8,0" Command="{Binding CancelCommand}" />
+        <Button Grid.Column="2" Content="Создать туннель" Classes="accent" Command="{Binding CreateCommand}" IsEnabled="{Binding !IsCreating}" />
+      </Grid>
+    </StackPanel>
+
+    <!-- Form -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="12" Margin="0,0,8,0">
+        <TextBlock Text="Стороны и направление" FontWeight="SemiBold" FontSize="14" />
+
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="Сервер A" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding AvailableServers}" SelectedItem="{Binding SelectedServerA}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="models:Server">
+                <TextBlock Text="{Binding Slug}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="Сервер B" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding AvailableServers}" SelectedItem="{Binding SelectedServerB}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="models:Server">
+                <TextBlock Text="{Binding Slug}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="Направление" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="2" Grid.Column="1" SelectedIndex="{Binding DirectionIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+            <ComboBoxItem Content="A → B (A подключается к B)" />
+            <ComboBoxItem Content="B → A (B подключается к A)" />
+            <ComboBoxItem Content="A ↔ B (оба слушают порт и указывают Endpoint)" />
+          </ComboBox>
+
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="Внешний Endpoint" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <ComboBox Grid.Row="3" Grid.Column="1" SelectedIndex="{Binding TransportIndex}" HorizontalAlignment="Stretch">
+            <ComboBoxItem Content="IPv4 (Endpoint по IPv4-адресу)" />
+            <ComboBoxItem Content="IPv6 (Endpoint по IPv6-адресу)" />
+            <ComboBoxItem Content="Домен (Endpoint по доменному имени)" />
+          </ComboBox>
+        </Grid>
+
+        <Separator Margin="0,4" />
+        <TextBlock Text="Интерфейсы и порт (автогенерация, можно править)" FontWeight="SemiBold" FontSize="14" />
+
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="Интерфейс на A" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding InterfaceA}" MaxLength="15" FontFamily="Consolas,Menlo,monospace" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="Интерфейс на B" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding InterfaceB}" MaxLength="15" FontFamily="Consolas,Menlo,monospace" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="UDP ListenPort" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+            <NumericUpDown Value="{Binding ListenPort}" Minimum="1" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
+            <Button Content="Случайный"
+                    ToolTip.Tip="Выбрать случайный свободный порт из диапазона в настройках"
+                    Command="{Binding RandomizePortCommand}" />
+          </StackPanel>
+
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" />
+        </Grid>
+
+        <Border Classes="card" Background="{DynamicResource SurfaceBannerBrush}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Превью dual-stack адресации (AllowedIPs = только пир)" FontWeight="SemiBold" FontSize="12" />
+            <Grid ColumnDefinitions="95,*" RowDefinitions="Auto,Auto,Auto">
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 /30:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,4" />
+              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Ipv4SubnetPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,4" />
+
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv6 /126:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,4" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Ipv6SubnetPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,4" />
+
+              <TextBlock Grid.Row="2" Grid.Column="0" Text="Endpoint:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,0" />
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding EndpointPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

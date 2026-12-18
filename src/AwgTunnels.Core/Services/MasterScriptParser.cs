@@ -10,18 +10,32 @@ public static class MasterScriptParser
         PropertyNameCaseInsensitive = true
     };
 
-    public static ServerInfoResult ParseInfo(string output)
-    {
-        var json = ExtractJsonObject(output);
-        return JsonSerializer.Deserialize<ServerInfoResult>(json, JsonOptions)
-               ?? throw new InvalidDataException("Empty server info JSON payload.");
-    }
+    public static ServerInfoResult ParseInfo(string output) =>
+        Deserialize<ServerInfoResult>(output, "server info");
 
-    public static WgKeyEnsureResult ParseWgKeyEnsure(string output)
+    public static SelfUpdateResult ParseSelfUpdate(string output) =>
+        Deserialize<SelfUpdateResult>(output, "self-update");
+
+    public static WgKeyEnsureResult ParseWgKeyEnsure(string output) =>
+        Deserialize<WgKeyEnsureResult>(output, "wg key-ensure");
+
+    public static WgCreateResult ParseWgCreate(string output) =>
+        Deserialize<WgCreateResult>(output, "wg create");
+
+    public static WgDeleteResult ParseWgDelete(string output) =>
+        Deserialize<WgDeleteResult>(output, "wg delete");
+
+    public static WgStatusResult ParseWgStatus(string output) =>
+        Deserialize<WgStatusResult>(output, "wg status");
+
+    public static PingResult ParsePing(string output) =>
+        Deserialize<PingResult>(output, "ping");
+
+    private static T Deserialize<T>(string output, string label) where T : class
     {
         var json = ExtractJsonObject(output);
-        return JsonSerializer.Deserialize<WgKeyEnsureResult>(json, JsonOptions)
-               ?? throw new InvalidDataException("Empty wg key-ensure JSON payload.");
+        return JsonSerializer.Deserialize<T>(json, JsonOptions)
+               ?? throw new InvalidDataException($"Empty {label} JSON payload.");
     }
 
     public static string ExtractJsonObject(string output)

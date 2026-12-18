@@ -17,22 +17,21 @@ Contract between the desktop client (`AwgTunnels.Core` / `AwgTunnels.UI`) and th
 
 ---
 
-## Stage 1 Commands (Implemented in `0.2.0`)
+## Stage 1–2 Commands (Implemented in `0.3.0`)
 
 ### `--version` / `-v`
 Prints `awg-master <version>`.
 
-### `status` / `ping`
-Prints human-readable stub/health diagnostics (`version`, `effective_user`, `sudo_user`, `hostname`, optional extra `args`).
+### `status` / `ping` (no args)
+Prints human-readable health diagnostics (`version`, `effective_user`, `sudo_user`, `hostname`).
 
 ### `info --json`
 Collects host metadata, installed tool availability, and the server's WireGuard public key (if `/etc/wireguard/server.key` already exists and `wg` is available).
 
-Response:
 ```json
 {
   "ok": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "hostname": "de1",
   "os": "Ubuntu 24.04.5 LTS",
   "kernel": "6.8.0-45-generic",
@@ -45,12 +44,21 @@ Response:
   "wg_public_key": "xK9a...="
 }
 ```
-If no WireGuard key exists yet on the server (or `wg` is missing), `"wg_public_key"` is `null`.
+
+### `self-update [--ref <ref>] [--repo <owner/repo>] --json`
+Downloads `scripts/awg-master.sh` from GitHub, strips `\r`, checks `#!` shebang, validates syntax with `bash -n`, and atomically replaces `/usr/local/sbin/awg-master` (`root:root`, `0700`).
+
+```json
+{
+  "ok": true,
+  "previous_version": "0.2.0",
+  "new_version": "0.3.0"
+}
+```
 
 ### `wg key-ensure --json`
 Ensures the server has a single shared WireGuard private key at `/etc/wireguard/server.key` (`root:root`, mode `0600`) and matching public key at `/etc/wireguard/server.pub` (`root:root`, mode `0644`). The private key never leaves the server.
 
-Success response:
 ```json
 {
   "ok": true,
@@ -58,23 +66,76 @@ Success response:
   "public_key": "xK9a...="
 }
 ```
-Error response (exit code `1`):
+
+### `wg create [options] --json`
+Requires `wireguard-tools` (`wg` and `wg-quick`) to be installed by the user (does **not** auto-install). Creates `/etc/wireguard/<iface>.conf` (`0600`), runs `wg-quick up <iface>` (removing the config if startup fails), and enables `wg-quick@<iface>`.
+
+Options: `--iface`, `--ipv4`, `--ipv6`, `--peer-pubkey`, `--peer-ipv4`, `--peer-ipv6`, `[--listen-port]`, `[--endpoint]`, `[--keepalive]`, `[--force]`, `[--json]`.
+
 ```json
 {
-  "ok": false,
-  "error": "wireguard-tools (wg) is not installed"
+  "ok": true,
+  "iface": "wg-nl1-4o1",
+  "listen_port": 51820,
+  "public_key": "xK9a...="
+}
+```
+
+### `wg delete --iface <name> --json`
+Idempotently stops `wg-quick down <iface>`, deletes the link if present, disables `wg-quick@<iface>`, and removes `/etc/wireguard/<iface>.conf`.
+
+```json
+{
+  "ok": true,
+  "iface": "wg-nl1-4o1",
+  "deleted": true
+}
+```
+
+### `wg status --json`
+Parses `wg show all dump` into JSON **without** exposing private keys.
+
+```json
+{
+  "ok": true,
+  "wg_installed": true,
+  "interfaces": [
+    {
+      "iface": "wg-nl1-4o1",
+      "public_key": "xK9a...=",
+      "listen_port": 51820,
+      "peers": [
+        {
+          "public_key": "mP2q...=",
+          "endpoint": "5.6.7.8:51820",
+          "allowed_ips": "10.200.0.2/32,fd42:1a2b:3c4d:1::2/128",
+          "latest_handshake_unix": 1766090000,
+          "rx_bytes": 12345,
+          "tx_bytes": 67890,
+          "keepalive": 25
+        }
+      ]
+    }
+  ]
+}
+```
+
+### `ping --target <ip> [--count <n>] [--timeout <sec>] --json`
+Pings an IPv4 or IPv6 address (auto-selects `-4` or `-6`).
+
+```json
+{
+  "ok": true,
+  "target": "10.200.0.2",
+  "reachable": true,
+  "avg_rtt_ms": 21.4,
+  "packet_loss_pct": 0
 }
 ```
 
 ---
 
-## Planned Commands (Stages 2–4)
-
-### Stage 2: WireGuard Tunnels
-- `wg create --iface <name> --ipv4 <addr/30> --ipv6 <addr/126> --peer-pubkey <key> --peer-ipv4 <ip/32> --peer-ipv6 <ip/128> [--listen-port <port>] [--endpoint <host:port>] [--keepalive <sec>] --json`
-- `wg delete --iface <name> --json`
-- `wg status --json`
-- `ping --target <tunnel-ip> [--count <n>] --json`
+## Planned Commands (Stages 3–4)
 
 ### Stage 3: AmneziaWG Tunnels
 - `awg key-ensure --json`
@@ -96,7 +157,7 @@ Error response (exit code `1`):
   ```
   - `<proto>`: `wg` or `awg`
   - `<peer_slug>`: remote server slug (`^[a-z][a-z0-9]{1,4}$`, e.g., `de1`, `s105`)
-  - `<af>`: `4` (IPv4 outer transport) or `6` (IPv6 outer transport)
+  - `<af>`: `4` (IPv4 endpoint), `6` (IPv6 endpoint), or `d` (domain name endpoint)
   - `<dir>`: role of this host — `o` (outbound initiator), `i` (inbound listener), `b` (bidirectional)
   - `<idx>`: `1`, `2`, `3`, … for parallel tunnels with the same peer/transport/direction
 
