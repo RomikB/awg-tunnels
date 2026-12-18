@@ -1,0 +1,338 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AwgTunnels.UI.ViewModels"
+        xmlns:models="using:AwgTunnels.Core.Models"
+        x:Class="AwgTunnels.UI.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="awg-tunnels — Управление серверами и туннелями"
+        Width="1220"
+        Height="760"
+        MinWidth="960"
+        MinHeight="600"
+        WindowStartupLocation="CenterScreen">
+  <Grid ColumnDefinitions="190,*">
+    <!-- Left Navigation Rail -->
+    <Border Grid.Column="0" Background="{DynamicResource SurfaceSidebarBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="10,14">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Spacing="4">
+          <TextBlock Text="awg-tunnels" FontSize="18" FontWeight="Bold" Margin="8,0,0,2" />
+          <TextBlock Text="WireGuard / AWG manager" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" Margin="8,0,0,14" />
+
+          <Button Classes="nav" Classes.active="{Binding IsDashboardActive}"
+                  Content="Обзор" Command="{Binding NavigateCommand}" CommandParameter="Dashboard" />
+          <Button Classes="nav" Classes.active="{Binding IsTopologyActive}"
+                  Content="Топология" Command="{Binding NavigateCommand}" CommandParameter="Topology" />
+          <Button Classes="nav" Classes.active="{Binding IsBenchmarksActive}"
+                  Content="Бенчмарки" Command="{Binding NavigateCommand}" CommandParameter="Benchmarks" />
+          <Button Classes="nav" Classes.active="{Binding IsSettingsActive}"
+                  Content="Настройки" Command="{Binding NavigateCommand}" CommandParameter="Settings" />
+        </StackPanel>
+
+        <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="4,0">
+          <TextBlock Text="Этап 1: Серверы" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+          <TextBlock Text="{Binding DatabasePath}" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DatabasePath}" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- Main Workspace -->
+    <DockPanel Grid.Column="1">
+      <!-- Top KPI / Toolbar -->
+      <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="14,10">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto">
+          <Border Grid.Column="0" Classes="kpi" Margin="0,0,8,0">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="Серверы:" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+              <TextBlock FontSize="12" FontWeight="SemiBold">
+                <Run Text="{Binding OnlineServersCount}" Foreground="{DynamicResource StatusOkBrush}" />
+                <Run Text="/" Foreground="{DynamicResource TextSubtleBrush}" />
+                <Run Text="{Binding TotalServersCount}" />
+              </TextBlock>
+            </StackPanel>
+          </Border>
+          <Border Grid.Column="1" Classes="kpi" Margin="0,0,8,0">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="Ошибки:" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+              <TextBlock Text="{Binding ErrorServersCount}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource StatusErrorBrush}" />
+            </StackPanel>
+          </Border>
+          <Border Grid.Column="2" Classes="kpi" Margin="0,0,12,0">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Text="Туннели:" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" />
+              <TextBlock Text="Этап 2" FontSize="12" Foreground="{DynamicResource TextSubtleBrush}" />
+            </StackPanel>
+          </Border>
+
+          <TextBox Grid.Column="3"
+                   Text="{Binding SearchText}"
+                   Watermark="Поиск по slug, имени или адресу…"
+                   MaxWidth="320"
+                   HorizontalAlignment="Left"
+                   VerticalAlignment="Center"
+                   IsVisible="{Binding IsDashboardActive}" />
+
+          <Button Grid.Column="4"
+                  Content="↻ Опросить все"
+                  Margin="8,0"
+                  Command="{Binding ProbeAllServersCommand}"
+                  IsEnabled="{Binding !IsBusy}" />
+          <Button Grid.Column="5"
+                  Content="+ Сервер"
+                  Classes="accent"
+                  Command="{Binding AddServerCommand}" />
+        </Grid>
+      </Border>
+
+      <!-- Bottom status bar -->
+      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0" Padding="14,5" Background="{DynamicResource SurfaceSidebarBrush}">
+        <TextBlock Text="{Binding StatusBanner}" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+      </Border>
+
+      <!-- Content Area -->
+      <Grid>
+        <!-- DASHBOARD -->
+        <Grid IsVisible="{Binding IsDashboardActive}" RowDefinitions="*,Auto,5,210" Margin="14,10">
+          <!-- Servers DataGrid -->
+          <DataGrid Grid.Row="0"
+                    ItemsSource="{Binding Servers}"
+                    SelectedItem="{Binding SelectedServer}"
+                    AutoGenerateColumns="False"
+                    IsReadOnly="True"
+                    GridLinesVisibility="Horizontal"
+                    CanUserReorderColumns="True"
+                    CanUserResizeColumns="True"
+                    SelectionMode="Single"
+                    RowHeight="34">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Статус" Width="98">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:ServerItemViewModel">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0">
+                      <TextBlock Text="{Binding StatusSymbol}" Foreground="{Binding StatusColor}" FontSize="13" />
+                      <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusColor}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTextColumn Header="Slug" Binding="{Binding Slug}" Width="66" MinWidth="56" />
+              <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="125" MinWidth="90" />
+              <DataGridTextColumn Header="Адреса (домен / v4 / v6)" Binding="{Binding Addresses}" Width="*" MinWidth="170" />
+              <DataGridTextColumn Header="SSH" Binding="{Binding SshEndpoint}" Width="*" MinWidth="150" />
+              <DataGridTextColumn Header="Master" Binding="{Binding MasterVersion}" Width="82" MinWidth="72" />
+              <DataGridTextColumn Header="Утилиты" Binding="{Binding ToolsSummary}" Width="96" MinWidth="80" />
+              <DataGridTextColumn Header="WG PubKey" Binding="{Binding WgPublicKeyShort}" Width="120" MinWidth="105" />
+              <DataGridTemplateColumn Header="Действия" Width="136">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:CompileBindings="False">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0">
+                      <Button Classes="icon-action" Content="↻" ToolTip.Tip="Проверить SSH и awg-master"
+                              Command="{Binding $parent[DataGrid].DataContext.ProbeServerCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="🔑" ToolTip.Tip="Создать/получить WG-ключ сервера"
+                              Command="{Binding $parent[DataGrid].DataContext.EnsureWgKeyCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="✎" ToolTip.Tip="Редактировать"
+                              Command="{Binding $parent[DataGrid].DataContext.EditServerCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="🗑" ToolTip.Tip="Удалить"
+                              Command="{Binding $parent[DataGrid].DataContext.DeleteServerCommand}" CommandParameter="{Binding}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+
+          <!-- Stage 2 Tunnels banner -->
+          <Border Grid.Row="1" Classes="card" Margin="0,8,0,0" Padding="10,6" Background="{DynamicResource SurfaceBannerBrush}">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <TextBlock Text="ТУННЕЛИ" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="Dual-stack WireGuard туннели (IPv4/30 + IPv6/126) будут подключены на Этапе 2."
+                         FontSize="12" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Border>
+
+          <GridSplitter Grid.Row="2" HorizontalAlignment="Stretch" Background="Transparent" />
+
+          <!-- Inspector Tabs -->
+          <TabControl Grid.Row="3" Margin="0,4,0,0">
+            <TabItem Header="Детали сервера">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="6,8" Spacing="8">
+                  <TextBlock Text="Выберите сервер в таблице выше." Foreground="{DynamicResource TextSubtleBrush}" IsVisible="{Binding !HasSelectedServer}" />
+                  <Grid IsVisible="{Binding HasSelectedServer}" ColumnDefinitions="140,*,140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                    <TextBlock Grid.Row="0" Grid.Column="0" Text="ОС / Ядро:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding SelectedServer.OsName}" Margin="0,0,12,6" />
+                    <TextBlock Grid.Row="0" Grid.Column="2" Text="Последняя проверка:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="0" Grid.Column="3" Text="{Binding SelectedServer.LastCheckedDisplay}" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Kernel:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SelectedServer.KernelVersion}" Margin="0,0,12,6" />
+                    <TextBlock Grid.Row="1" Grid.Column="2" Text="Мастер-скрипт:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="1" Grid.Column="3" Text="{Binding SelectedServer.MasterVersion}" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Адреса:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,6" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding SelectedServer.Addresses}" TextWrapping="Wrap" Margin="0,0,0,6" />
+
+                    <TextBlock Grid.Row="3" Grid.Column="0" Text="WG PublicKey:" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,6" />
+                    <StackPanel Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+                      <TextBox Text="{Binding SelectedServer.WgPublicKey}" IsReadOnly="True" MinWidth="360" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+                      <Button Content="Копировать" Command="{Binding CopyWgPublicKeyCommand}" CommandParameter="{Binding SelectedServer}" />
+                      <Button Content="Создать/получить ключ" Command="{Binding EnsureWgKeyCommand}" CommandParameter="{Binding SelectedServer}" />
+                    </StackPanel>
+
+                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Последняя ошибка:" Foreground="{DynamicResource TextMutedBrush}"
+                               IsVisible="{Binding SelectedServer.LastError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3"
+                               Text="{Binding SelectedServer.LastError}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap"
+                               IsVisible="{Binding SelectedServer.LastError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  </Grid>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="Лог команд">
+              <DockPanel Margin="4,6">
+                <Button DockPanel.Dock="Top" HorizontalAlignment="Right" Content="Очистить" Margin="0,0,0,4"
+                        Command="{Binding ClearLogsCommand}" />
+                <ListBox ItemsSource="{Binding CommandLogs}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="models:CommandLogEntry">
+                      <StackPanel Spacing="2" Margin="0,2">
+                        <TextBlock Text="{Binding FormattedLine}" FontFamily="Consolas,Menlo,monospace" FontSize="11" FontWeight="SemiBold" />
+                        <TextBlock Text="{Binding Output}" FontFamily="Consolas,Menlo,monospace" FontSize="10" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" MaxLines="3" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </DockPanel>
+            </TabItem>
+          </TabControl>
+        </Grid>
+
+        <!-- TOPOLOGY PLACEHOLDER -->
+        <Border IsVisible="{Binding IsTopologyActive}" Margin="24" Classes="card" VerticalAlignment="Top" MaxWidth="560">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Топология (Этап 5)" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}"
+                       Text="Здесь будет интерактивный граф серверов и направленных туннелей с параллельными дугами, статусами, RTT и подписями скоростей iperf3." />
+          </StackPanel>
+        </Border>
+
+        <!-- BENCHMARKS PLACEHOLDER -->
+        <Border IsVisible="{Binding IsBenchmarksActive}" Margin="24" Classes="card" VerticalAlignment="Top" MaxWidth="560">
+          <StackPanel Spacing="8">
+            <TextBlock Text="Бенчмарки iperf3 (Этап 4)" FontSize="18" FontWeight="SemiBold" />
+            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}"
+                       Text="Здесь появится конструктор одиночных и матричных замеров пропускной способности (A→B, B→A, bidir, TCP/UDP, размеры пакетов, скорости) и история из SQLite." />
+          </StackPanel>
+        </Border>
+
+        <!-- SETTINGS -->
+        <ScrollViewer IsVisible="{Binding IsSettingsActive}" Margin="24">
+          <StackPanel Spacing="16" MaxWidth="640" HorizontalAlignment="Left">
+            <TextBlock Text="Настройки" FontSize="18" FontWeight="SemiBold" />
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Text="SSH подключение (единое для всех серверов)" FontWeight="SemiBold" />
+                <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Пользователь SSH" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SshUsername}" Watermark="awg-agent" Margin="0,0,0,8" />
+
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Тип SSH-ключа" VerticalAlignment="Center" Margin="0,0,12,0" />
+                  <ComboBox Grid.Row="1" Grid.Column="1" SelectedIndex="{Binding SshAuthModeIndex}" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="Файл приватного ключа" />
+                    <ComboBoxItem Content="Вставленный текст ключа" />
+                  </ComboBox>
+                </Grid>
+
+                <Grid ColumnDefinitions="180,*,Auto" IsVisible="{Binding IsSshKeyFileMode}">
+                  <TextBlock Grid.Column="0" Text="Файл ключа *" VerticalAlignment="Center" Margin="0,0,12,0" />
+                  <TextBox Grid.Column="1" Text="{Binding SshPrivateKeyPath}" Watermark="C:\Users\...\.ssh\id_ed25519" Margin="0,0,8,0" />
+                  <Button Grid.Column="2" Content="Обзор…" Command="{Binding BrowseSshKeyCommand}" />
+                </Grid>
+
+                <StackPanel Spacing="4" IsVisible="{Binding IsSshInlineKeyMode}">
+                  <TextBlock Text="Приватный ключ (OpenSSH / PEM) *" />
+                  <TextBox Text="{Binding SshPrivateKeyText}"
+                           AcceptsReturn="True"
+                           TextWrapping="NoWrap"
+                           Height="110"
+                           FontFamily="Consolas,Menlo,monospace"
+                           FontSize="11"
+                           Watermark="-----BEGIN OPENSSH PRIVATE KEY-----" />
+                </StackPanel>
+
+                <Grid ColumnDefinitions="180,*">
+                  <TextBlock Grid.Column="0" Text="Пароль ключа" VerticalAlignment="Center" Margin="0,0,12,0" />
+                  <TextBox Grid.Column="1" Text="{Binding SshKeyPassphrase}" PasswordChar="•" Watermark="Опционально" />
+                </Grid>
+
+                <WrapPanel Orientation="Horizontal" Margin="180,2,0,0">
+                  <Button Content="Сгенерировать ed25519 (ssh-keygen)"
+                          Margin="0,0,8,4"
+                          Command="{Binding GenerateSshKeyCommand}" />
+                  <Button Content="Копировать команду ssh-keygen"
+                          Margin="0,0,0,4"
+                          ToolTip.Tip="{Binding ManualKeygenCommand}"
+                          Command="{Binding CopyKeygenCommandCommand}" />
+                </WrapPanel>
+
+                <Grid ColumnDefinitions="180,*,Auto">
+                  <TextBlock Grid.Column="0" Text="Публичный ключ" VerticalAlignment="Center" Margin="0,0,12,0" />
+                  <TextBox Grid.Column="1"
+                           Text="{Binding SshPublicKeyPreview}"
+                           IsReadOnly="True"
+                           FontFamily="Consolas,Menlo,monospace"
+                           FontSize="11"
+                           Margin="0,0,8,0" />
+                  <Button Grid.Column="2"
+                          Content="Копировать"
+                          IsEnabled="{Binding HasSshPublicKey}"
+                          Command="{Binding CopySshPublicKeyCommand}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Text="Пулы адресов и портов (для новых туннелей)" FontWeight="SemiBold" />
+                <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 суперблок (/30)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Ipv4PoolCidr}" Margin="0,0,0,8" />
+
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv6 ULA префикс (/126)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv6PoolPrefix}" Margin="0,0,0,8" />
+
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="UDP порты (от / до)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                    <NumericUpDown Value="{Binding PortRangeStart}" Minimum="1024" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
+                    <TextBlock Text="—" VerticalAlignment="Center" />
+                    <NumericUpDown Value="{Binding PortRangeEnd}" Minimum="1024" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
+                  </StackPanel>
+
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="Тема интерфейса" VerticalAlignment="Center" Margin="0,0,12,0" />
+                  <ComboBox Grid.Row="3" Grid.Column="1" SelectedIndex="{Binding ThemeIndex}" Width="160">
+                    <ComboBoxItem Content="Тёмная" />
+                    <ComboBoxItem Content="Светлая" />
+                  </ComboBox>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Button Content="Сохранить настройки" Classes="accent" Command="{Binding SaveSettingsCommand}" HorizontalAlignment="Left" />
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Text="Экспорт и импорт базы (JSON)" FontWeight="SemiBold" />
+                <CheckBox Content="Включать inline приватный SSH-ключ и пароль при экспорте" IsChecked="{Binding IncludeSecretsInExport}" />
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <Button Content="Экспорт JSON…" Command="{Binding ExportJsonCommand}" />
+                  <Button Content="Импорт JSON…" Command="{Binding ImportJsonCommand}" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </DockPanel>
+  </Grid>
+</Window>

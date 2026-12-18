@@ -1,0 +1,70 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AwgTunnels.UI.App"
+             RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="SurfaceSidebarBrush" Color="#161B22" />
+          <SolidColorBrush x:Key="SurfaceKpiBrush" Color="#1E242E" />
+          <SolidColorBrush x:Key="SurfaceBannerBrush" Color="#161B22" />
+          <SolidColorBrush x:Key="NavActiveBrush" Color="#2A3A52" />
+          <SolidColorBrush x:Key="BorderSubtleBrush" Color="#2E3440" />
+          <SolidColorBrush x:Key="TextMutedBrush" Color="#8B949E" />
+          <SolidColorBrush x:Key="TextSubtleBrush" Color="#6E7681" />
+          <SolidColorBrush x:Key="StatusOkBrush" Color="#4ADE80" />
+          <SolidColorBrush x:Key="StatusErrorBrush" Color="#F87171" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="SurfaceSidebarBrush" Color="#F3F4F6" />
+          <SolidColorBrush x:Key="SurfaceKpiBrush" Color="#EEF2F6" />
+          <SolidColorBrush x:Key="SurfaceBannerBrush" Color="#F8FAFC" />
+          <SolidColorBrush x:Key="NavActiveBrush" Color="#DBEAFE" />
+          <SolidColorBrush x:Key="BorderSubtleBrush" Color="#D0D7DE" />
+          <SolidColorBrush x:Key="TextMutedBrush" Color="#4B5563" />
+          <SolidColorBrush x:Key="TextSubtleBrush" Color="#6B7280" />
+          <SolidColorBrush x:Key="StatusOkBrush" Color="#15803D" />
+          <SolidColorBrush x:Key="StatusErrorBrush" Color="#DC2626" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+
+    <Style Selector="Button.nav">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="12,8" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="Button.nav.active">
+      <Setter Property="Background" Value="{DynamicResource NavActiveBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.icon-action">
+      <Setter Property="Padding" Value="6,2" />
+      <Setter Property="MinWidth" Value="28" />
+      <Setter Property="MinHeight" Value="24" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="10" />
+    </Style>
+    <Style Selector="Border.kpi">
+      <Setter Property="Background" Value="{DynamicResource SurfaceKpiBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="10,5" />
+    </Style>
+  </Application.Styles>
+</Application>

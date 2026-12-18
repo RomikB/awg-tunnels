@@ -1,0 +1,55 @@
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
+using Avalonia.Styling;
+using AwgTunnels.Core.Services;
+using AwgTunnels.Core.Storage;
+using AwgTunnels.UI.ViewModels;
+using AwgTunnels.UI.Views;
+
+namespace AwgTunnels.UI;
+
+public partial class App : Application
+{
+    public override void Initialize()
+    {
+        AvaloniaXamlLoader.Load(this);
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            var db = new AppDatabase();
+            var serverRepo = new ServerRepository(db);
+            var settingsRepo = new SettingsRepository(db);
+            var transferService = new WorkspaceTransferService(serverRepo, settingsRepo);
+            var sshClient = new SshMasterClient();
+
+            var vm = new MainWindowViewModel(
+                db,
+                serverRepo,
+                settingsRepo,
+                transferService,
+                sshClient,
+                ApplyTheme);
+
+            var mainWindow = new MainWindow
+            {
+                DataContext = vm
+            };
+
+            desktop.MainWindow = mainWindow;
+            mainWindow.Opened += async (_, _) => await vm.LoadAsync();
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+
+    private void ApplyTheme(string themeName)
+    {
+        RequestedThemeVariant = string.Equals(themeName, "Light", StringComparison.OrdinalIgnoreCase)
+            ? ThemeVariant.Light
+            : ThemeVariant.Dark;
+    }
+}

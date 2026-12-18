@@ -1,0 +1,104 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AwgTunnels.UI.ViewModels"
+        x:Class="AwgTunnels.UI.Views.ServerEditorWindow"
+        x:DataType="vm:ServerEditorViewModel"
+        Title="{Binding WindowTitle}"
+        Width="600"
+        Height="590"
+        MinWidth="520"
+        MinHeight="500"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+  <DockPanel Margin="16">
+    <!-- Footer buttons -->
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+      <Border Classes="card" IsVisible="{Binding HasValidationMessage}" BorderBrush="{DynamicResource StatusErrorBrush}">
+        <TextBlock Text="{Binding ValidationMessage}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" FontSize="12" />
+      </Border>
+      <Border Classes="card" IsVisible="{Binding HasTestStatus}" BorderBrush="{Binding TestStatusColor}">
+        <TextBlock Text="{Binding TestStatusMessage}" Foreground="{Binding TestStatusColor}" TextWrapping="Wrap" FontSize="12" />
+      </Border>
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+        <Button Grid.Column="0"
+                Content="Проверить подключение"
+                Command="{Binding TestConnectionCommand}"
+                IsEnabled="{Binding !IsTesting}" />
+        <Button Grid.Column="2"
+                Content="Отмена"
+                Margin="0,0,8,0"
+                Command="{Binding CancelCommand}" />
+        <Button Grid.Column="3"
+                Content="Сохранить"
+                Classes="accent"
+                Command="{Binding SaveCommand}" />
+      </Grid>
+    </StackPanel>
+
+    <!-- Scrollable form -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="12" Margin="0,0,8,0">
+        <TextBlock Text="Основные данные" FontWeight="SemiBold" FontSize="14" />
+
+        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="Slug (2–5 симв.) *" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Slug}" Watermark="de1, nl2, s105" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="Имя сервера *" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Name}" Watermark="Frankfurt VPS #1" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="Домен" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Domain}" Watermark="de1.example.com" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="IPv4 адрес" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Ipv4Address}" Watermark="203.0.113.10" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="IPv6 адрес" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Ipv6Address}" Watermark="2001:db8::1" />
+        </Grid>
+
+        <Separator Margin="0,4" />
+        <TextBlock Text="SSH подключение" FontWeight="SemiBold" FontSize="14" />
+
+        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="SSH-хост (опц.)" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SshHost}" Watermark="Если пусто — домен → IPv4 → IPv6" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="SSH-порт" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding SshPort}" Minimum="1" Maximum="65535" Increment="1" FormatString="0" ShowButtonSpinner="False" Width="95" HorizontalAlignment="Left" />
+        </Grid>
+
+        <Border Classes="card" Background="{DynamicResource SurfaceBannerBrush}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Инициализация сервера (выполнить от root по SSH)" FontWeight="SemiBold" FontSize="12" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBox Grid.Column="0"
+                       Text="{Binding BootstrapCommand}"
+                       IsReadOnly="True"
+                       FontFamily="Consolas,Menlo,monospace"
+                       FontSize="11"
+                       Margin="0,0,8,0" />
+              <Button Grid.Column="1"
+                      Content="Копировать"
+                      Command="{Binding CopyBootstrapCommandCommand}" />
+            </Grid>
+            <TextBlock Text="SSH-ключ не задан в «Настройках» — параметр --pubkey не подставлен."
+                       FontSize="11"
+                       Foreground="{DynamicResource StatusErrorBrush}"
+                       IsVisible="{Binding !HasBootstrapPublicKey}" />
+            <TextBlock Text="{Binding BootstrapCopiedHint}"
+                       FontSize="11"
+                       Foreground="{DynamicResource StatusOkBrush}"
+                       IsVisible="{Binding HasBootstrapCopiedHint}" />
+          </StackPanel>
+        </Border>
+
+        <Separator Margin="0,4" />
+        <StackPanel Spacing="4">
+          <TextBlock Text="Заметки" />
+          <TextBox Text="{Binding Notes}" AcceptsReturn="True" Height="56" TextWrapping="Wrap" />
+        </StackPanel>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

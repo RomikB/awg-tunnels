@@ -1,2 +1,68 @@
 # awg-tunnels
-Tunnels creator and manager
+
+Tunnels creator and manager (desktop client in C# / Avalonia UI + privileged Linux master script).
+
+## Repository structure
+
+```text
+awg-tunnels/
+├── .gitattributes          # Enforces LF line endings for *.sh scripts
+├── docs/
+│   └── protocol.md         # Master script JSON contract & addressing rules
+├── scripts/
+│   ├── init.sh             # Server bootstrap script (run once as root)
+│   └── awg-master.sh       # Master script installed to /usr/local/sbin/awg-master (v0.2.0)
+└── src/
+    ├── AwgTunnels.sln      # .NET 10 (LTS) solution
+    ├── AwgTunnels.Core/    # Models, SQLite storage, JSON import/export, allocator, SSH.NET client
+    ├── AwgTunnels.UI/      # Avalonia UI desktop client (server management & inspector)
+    └── AwgTunnels.Tests/   # xUnit tests for parser, allocator, validation, storage & transfer
+```
+
+## Build & Run Desktop Client (.NET 10 / Avalonia UI)
+
+```powershell
+dotnet restore src/AwgTunnels.sln
+dotnet build src/AwgTunnels.sln
+dotnet test src/AwgTunnels.sln
+dotnet run --project src/AwgTunnels.UI/AwgTunnels.UI.csproj
+```
+
+Local SQLite database path on Windows:
+`%LOCALAPPDATA%\AwgTunnels\awg-tunnels.db`
+
+## Server initialization (Ubuntu 24.04 / 26.04)
+
+Run `scripts/init.sh` as `root` on the target server. It creates a dedicated service user (`awg-agent` by default), configures SSH key access, installs `/usr/local/sbin/awg-master` with `root:root` ownership and `0700` permissions (executable only via `sudo`), and grants passwordless `sudo` strictly for that script.
+
+### Interactive mode (paste a public key or auto-generate an `ed25519` keypair)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/RomikB/awg-tunnels/main/scripts/init.sh | sudo bash
+```
+
+### Non-interactive mode with an existing public key
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/RomikB/awg-tunnels/main/scripts/init.sh \
+  | sudo bash -s -- --pubkey "ssh-ed25519 AAAA..."
+```
+
+### Non-interactive mode with key generation
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/RomikB/awg-tunnels/main/scripts/init.sh \
+  | sudo bash -s -- --generate-key
+```
+
+### Local testing before pushing
+
+```bash
+sudo bash scripts/init.sh --local-master scripts/awg-master.sh --generate-key
+```
+
+### Verify from client
+
+```bash
+ssh awg-agent@<server-ip> "sudo /usr/local/sbin/awg-master info --json"
+```
