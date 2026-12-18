@@ -44,6 +44,7 @@ public partial class App : Application
             };
 
             desktop.MainWindow = mainWindow;
+            desktop.ShutdownRequested += (_, _) => sshClient.Dispose();
             mainWindow.Opened += async (_, _) => await vm.LoadAsync();
         }
 

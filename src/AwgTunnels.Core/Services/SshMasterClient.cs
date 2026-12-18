@@ -1,13 +1,22 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using AwgTunnels.Core.Models;
 using Renci.SshNet;
+using Renci.SshNet.Common;
 
 namespace AwgTunnels.Core.Services;
 
-public sealed class SshMasterClient : ISshMasterClient
+public sealed class SshMasterClient : ISshMasterClient, IDisposable
 {
-    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan SingleConnectTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan MultiConnectTimeout = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
+
+    private readonly ConcurrentDictionary<string, PooledSession> _sessions = new(StringComparer.Ordinal);
+    private bool _disposed;
 
     public event Action<CommandLogEntry>? CommandLogged;
 
@@ -131,6 +140,20 @@ public sealed class SshMasterClient : ISshMasterClient
         return result;
     }
 
+    public void DisconnectAll()
+    {
+        foreach (var (_, session) in _sessions)
+            session.DisposeClient();
+        _sessions.Clear();
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        DisconnectAll();
+    }
+
     private static void EnsureStdout(string stdout, string stderr, int exitCode)
     {
         if (string.IsNullOrWhiteSpace(stdout))
@@ -143,41 +166,37 @@ public sealed class SshMasterClient : ISshMasterClient
         string args,
         CancellationToken ct)
     {
-        var host = server.EffectiveSshHost;
-        if (string.IsNullOrWhiteSpace(host))
-            throw new InvalidOperationException("No SSH host, domain, or IP address configured.");
+        ObjectDisposedException.ThrowIf(_disposed, this);
 
         var username = settings.SshUsername.Trim();
         if (string.IsNullOrWhiteSpace(username))
             throw new InvalidOperationException("SSH username is not configured in Settings.");
 
         var fullCommand = $"sudo -n {ShellQuote(AppSettings.MasterScriptPath)} {args}";
+        var sessionKey = GetSessionKey(server);
+        var fingerprint = BuildFingerprint(server, settings);
+        var session = _sessions.GetOrAdd(sessionKey, _ => new PooledSession());
         var sw = Stopwatch.StartNew();
 
+        await session.Lock.WaitAsync(ct);
         try
         {
-            return await Task.Run(() =>
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                ct.ThrowIfCancellationRequested();
-
-                using var keyStream = settings.SshAuthMode == SshAuthMode.InlinePrivateKey
-                    ? new MemoryStream(Encoding.UTF8.GetBytes(settings.SshPrivateKeyText ?? string.Empty))
-                    : null;
-
-                var keyFile = CreatePrivateKeyFile(settings, keyStream);
-                var auth = new PrivateKeyAuthenticationMethod(username, keyFile);
-                var connInfo = new ConnectionInfo(host, server.SshPort, username, auth)
-                {
-                    Timeout = DefaultTimeout
-                };
-
-                using var client = new SshClient(connInfo);
-                client.Connect();
+                var reusedExisting = session.Client is not null &&
+                                     session.Client.IsConnected &&
+                                     string.Equals(session.Fingerprint, fingerprint, StringComparison.Ordinal);
                 try
                 {
+                    var client = await EnsureConnectedClientAsync(session, server, settings, username, fingerprint, ct);
+
                     using var cmd = client.CreateCommand(fullCommand);
-                    cmd.CommandTimeout = DefaultTimeout;
-                    var stdout = cmd.Execute();
+                    cmd.CommandTimeout = CommandTimeout;
+                    using var cmdCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    cmdCts.CancelAfter(CommandTimeout);
+
+                    await cmd.ExecuteAsync(cmdCts.Token);
+                    var stdout = cmd.Result;
                     var stderr = cmd.Error;
                     var exitCode = cmd.ExitStatus ?? -1;
 
@@ -188,19 +207,103 @@ public sealed class SshMasterClient : ISshMasterClient
 
                     return (exitCode, stdout, stderr);
                 }
-                finally
+                catch (Exception ex) when (attempt == 0 && reusedExisting && IsConnectionDrop(ex))
                 {
-                    if (client.IsConnected)
-                        client.Disconnect();
+                    // Stale pooled session dropped mid-command; discard and reconnect once.
+                    session.DisposeClient();
                 }
-            }, ct);
+            }
+
+            throw new InvalidOperationException("SSH command failed after reconnect retry.");
         }
         catch (Exception ex)
         {
             sw.Stop();
-            Log(server.Slug, fullCommand, false, null, ex.Message, sw.ElapsedMilliseconds);
+            var targetInfo = session.ConnectedAddress is not null ? $" (via {session.ConnectedAddress})" : string.Empty;
+            Log(server.Slug, fullCommand, false, null, $"{ex.Message}{targetInfo}", sw.ElapsedMilliseconds);
             throw;
         }
+        finally
+        {
+            session.Lock.Release();
+        }
+    }
+
+    private static async Task<SshClient> EnsureConnectedClientAsync(
+        PooledSession session,
+        Server server,
+        AppSettings settings,
+        string username,
+        string fingerprint,
+        CancellationToken ct)
+    {
+        if (session.Client is not null &&
+            session.Client.IsConnected &&
+            string.Equals(session.Fingerprint, fingerprint, StringComparison.Ordinal))
+        {
+            return session.Client;
+        }
+
+        session.DisposeClient();
+
+        var candidates = await SshEndpointResolver.ResolveCandidateIpsAsync(server, ct);
+        var perAttemptTimeout = candidates.Count > 1 ? MultiConnectTimeout : SingleConnectTimeout;
+        var failures = new List<string>(candidates.Count);
+
+        foreach (var ip in candidates)
+        {
+            using var keyStream = settings.SshAuthMode == SshAuthMode.InlinePrivateKey
+                ? new MemoryStream(Encoding.UTF8.GetBytes(settings.SshPrivateKeyText ?? string.Empty))
+                : null;
+
+            var keyFile = CreatePrivateKeyFile(settings, keyStream);
+            var auth = new PrivateKeyAuthenticationMethod(username, keyFile);
+            var connInfo = new ConnectionInfo(ip.ToString(), server.SshPort, username, auth)
+            {
+                Timeout = perAttemptTimeout
+            };
+
+            var client = new SshClient(connInfo);
+            try
+            {
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attemptCts.CancelAfter(perAttemptTimeout);
+
+                await client.ConnectAsync(attemptCts.Token);
+
+                session.Client = client;
+                session.ConnectedAddress = ip;
+                session.Fingerprint = fingerprint;
+                return client;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                client.Dispose();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                client.Dispose();
+                failures.Add($"{ip}:{server.SshPort} -> {ex.Message}");
+            }
+        }
+
+        throw new InvalidOperationException($"SSH connection failed for '{server.Slug}': {string.Join(" | ", failures)}");
+    }
+
+    private static bool IsConnectionDrop(Exception ex) =>
+        ex is SshConnectionException or SocketException or ObjectDisposedException or IOException;
+
+    private static string GetSessionKey(Server server) =>
+        server.Id != Guid.Empty ? server.Id.ToString("N") : server.EffectiveSshHost;
+
+    private static string BuildFingerprint(Server server, AppSettings settings)
+    {
+        var hosts = string.Join(",", SshEndpointResolver.GetOrderedHostCandidates(server));
+        var keyHint = settings.SshAuthMode == SshAuthMode.InlinePrivateKey
+            ? $"inline:{settings.SshPrivateKeyText?.Length ?? 0}:{settings.SshPrivateKeyText?.GetHashCode() ?? 0}"
+            : $"file:{settings.SshPrivateKeyPath?.Trim() ?? string.Empty}";
+        return $"{hosts}|{server.SshPort}|{settings.SshUsername.Trim()}|{(int)settings.SshAuthMode}|{keyHint}|{settings.SshKeyPassphrase?.Length ?? 0}";
     }
 
     private static PrivateKeyFile CreatePrivateKeyFile(AppSettings settings, MemoryStream? inlineStream)
@@ -245,4 +348,30 @@ public sealed class SshMasterClient : ISshMasterClient
 
     private static string ShellQuote(string value) =>
         $"'{value.Replace("'", "'\\''")}'";
+
+    private sealed class PooledSession
+    {
+        public SemaphoreSlim Lock { get; } = new(1, 1);
+        public SshClient? Client { get; set; }
+        public IPAddress? ConnectedAddress { get; set; }
+        public string? Fingerprint { get; set; }
+
+        public void DisposeClient()
+        {
+            var c = Client;
+            Client = null;
+            ConnectedAddress = null;
+            Fingerprint = null;
+            if (c is null) return;
+            try
+            {
+                if (c.IsConnected) c.Disconnect();
+            }
+            catch
+            {
+                // ignore disconnect errors during cleanup
+            }
+            c.Dispose();
+        }
+    }
 }

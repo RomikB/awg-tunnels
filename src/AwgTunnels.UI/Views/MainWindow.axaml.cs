@@ -32,7 +32,8 @@ public partial class MainWindow : Window
 
     private async Task<Server?> OpenServerEditorAsync(Server server, bool isNew, AppSettings settings)
     {
-        var editorVm = new ServerEditorViewModel(server, isNew, settings, new SshMasterClient());
+        var sshClient = (DataContext as MainWindowViewModel)?.SshClient ?? new SshMasterClient();
+        var editorVm = new ServerEditorViewModel(server, isNew, settings, sshClient);
         var dialog = new ServerEditorWindow { DataContext = editorVm };
         return await dialog.ShowDialog<Server?>(this);
     }
@@ -42,11 +43,16 @@ public partial class MainWindow : Window
         IReadOnlyList<Tunnel> existingTunnels,
         AppSettings settings)
     {
-        var db = new AppDatabase();
-        var serverRepo = new ServerRepository(db);
-        var tunnelRepo = new TunnelRepository(db);
-        var sshClient = new SshMasterClient();
-        var orchestrator = new TunnelOrchestrator(sshClient, serverRepo, tunnelRepo);
+        TunnelOrchestrator orchestrator;
+        if (DataContext is MainWindowViewModel mainVm)
+        {
+            orchestrator = mainVm.TunnelOrchestrator;
+        }
+        else
+        {
+            var db = new AppDatabase();
+            orchestrator = new TunnelOrchestrator(new SshMasterClient(), new ServerRepository(db), new TunnelRepository(db));
+        }
 
         var editorVm = new TunnelEditorViewModel(servers, existingTunnels, settings, orchestrator);
         var dialog = new TunnelEditorWindow { DataContext = editorVm };

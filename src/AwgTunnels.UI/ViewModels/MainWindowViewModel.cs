@@ -77,6 +77,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasSelectedServer => SelectedServer is not null;
     public bool HasSelectedTunnel => SelectedTunnel is not null;
 
+    public ISshMasterClient SshClient => _sshClient;
+    public TunnelOrchestrator TunnelOrchestrator => _tunnelOrchestrator;
+
     // UI dialog/clipboard hooks wired by MainWindow code-behind
     public Func<Server, bool, AppSettings, Task<Server?>>? OpenServerEditorAsync { get; set; }
     public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, AppSettings, Task<Tunnel?>>? OpenTunnelEditorAsync { get; set; }
