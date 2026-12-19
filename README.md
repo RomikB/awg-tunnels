@@ -7,16 +7,17 @@ Tunnels creator and manager (desktop client in C# / Avalonia UI + privileged Lin
 ```text
 awg-tunnels/
 ├── .gitattributes          # Enforces LF line endings for *.sh scripts
+├── AGENTS.md               # Architecture overview and guidelines for contributors/agents
 ├── docs/
 │   └── protocol.md         # Master script JSON contract & addressing rules
 ├── scripts/
 │   ├── init.sh             # Server bootstrap script (run once as root)
-│   └── awg-master.sh       # Master script installed to /usr/local/sbin/awg-master (v0.4.0)
+│   └── awg-master.sh       # Master script installed to /usr/local/sbin/awg-master (v0.4.1)
 └── src/
     ├── AwgTunnels.sln      # .NET 10 (LTS) solution
-    ├── AwgTunnels.Core/    # Models, SQLite storage, JSON import/export, allocator, SSH.NET client
-    ├── AwgTunnels.UI/      # Avalonia UI desktop client (servers, WG tunnels, iperf3 benchmarks)
-    └── AwgTunnels.Tests/   # xUnit tests for parser, allocator, validation, storage & transfer
+    ├── AwgTunnels.Core/    # Models, SQLite storage, JSON import/export, allocator, SSH.NET pool, orchestrators
+    ├── AwgTunnels.UI/      # Avalonia UI desktop client (servers, WG tunnels, topology graph, iperf3 benchmarks)
+    └── AwgTunnels.Tests/   # xUnit tests for parser, allocator, resolver, layout, storage & orchestrators
 ```
 
 ## Build & Run Desktop Client (.NET 10 / Avalonia UI)

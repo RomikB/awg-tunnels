@@ -14,6 +14,7 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
     private static readonly TimeSpan SingleConnectTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan MultiConnectTimeout = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
     private readonly ConcurrentDictionary<string, PooledSession> _sessions = new(StringComparer.Ordinal);
     private bool _disposed;
@@ -263,9 +264,9 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
 
                     return (exitCode, stdout, stderr);
                 }
-                catch (Exception ex) when (attempt == 0 && reusedExisting && IsConnectionDrop(ex))
+                catch (Exception ex) when (attempt == 0 && reusedExisting && IsConnectionDrop(ex, ct))
                 {
-                    // Stale pooled session dropped mid-command; discard and reconnect once.
+                    // Stale pooled session dropped or timed out mid-command; discard and reconnect once.
                     session.DisposeClient();
                 }
             }
@@ -276,7 +277,18 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         {
             sw.Stop();
             var targetInfo = session.ConnectedAddress is not null ? $" (via {session.ConnectedAddress})" : string.Empty;
-            Log(server.Slug, fullCommand, false, null, $"{ex.Message}{targetInfo}", sw.ElapsedMilliseconds);
+            var isInternalTimeout = ex is OperationCanceledException && !ct.IsCancellationRequested;
+            var loggedMessage = isInternalTimeout
+                ? $"SSH command timed out after {effectiveTimeout.TotalSeconds:0}s."
+                : ex.Message;
+
+            if (IsConnectionDrop(ex, ct))
+                session.DisposeClient();
+
+            Log(server.Slug, fullCommand, false, null, $"{loggedMessage}{targetInfo}", sw.ElapsedMilliseconds);
+
+            if (isInternalTimeout)
+                throw new TimeoutException($"{loggedMessage}{targetInfo}", ex);
             throw;
         }
         finally
@@ -319,7 +331,10 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
                 Timeout = perAttemptTimeout
             };
 
-            var client = new SshClient(connInfo);
+            var client = new SshClient(connInfo)
+            {
+                KeepAliveInterval = KeepAliveInterval
+            };
             try
             {
                 using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -347,8 +362,9 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         throw new InvalidOperationException($"SSH connection failed for '{server.Slug}': {string.Join(" | ", failures)}");
     }
 
-    private static bool IsConnectionDrop(Exception ex) =>
-        ex is SshConnectionException or SocketException or ObjectDisposedException or IOException;
+    private static bool IsConnectionDrop(Exception ex, CancellationToken callerCt) =>
+        ex is SshConnectionException or SshOperationTimeoutException or SocketException or ObjectDisposedException or IOException ||
+        (ex is OperationCanceledException && !callerCt.IsCancellationRequested);
 
     private static string GetSessionKey(Server server) =>
         server.Id != Guid.Empty ? server.Id.ToString("N") : server.EffectiveSshHost;

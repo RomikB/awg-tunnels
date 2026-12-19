@@ -47,12 +47,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly List<TunnelItemViewModel> _allTunnels = [];
     private readonly List<BenchmarkRunItemViewModel> _allBenchmarks = [];
     private CancellationTokenSource? _benchmarkCts;
+    private bool _isFiltering;
 
     [ObservableProperty] private AppSection _activeSection = AppSection.Dashboard;
     [ObservableProperty] private string _searchText = string.Empty;
     [ObservableProperty] private ServerItemViewModel? _selectedServer;
     [ObservableProperty] private TunnelItemViewModel? _selectedTunnel;
     [ObservableProperty] private int _inspectorTabIndex;
+    [ObservableProperty] private bool _topologySelectionIsTunnel;
     [ObservableProperty] private string _statusBanner = "Готово";
     [ObservableProperty] private bool _isBusy;
 
@@ -124,6 +126,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool IsSettingsActive => ActiveSection == AppSection.Settings;
     public bool HasSelectedServer => SelectedServer is not null;
     public bool HasSelectedTunnel => SelectedTunnel is not null;
+    public bool ShowTopologyServerDetails => !TopologySelectionIsTunnel && SelectedServer is not null;
+    public bool ShowTopologyTunnelDetails => TopologySelectionIsTunnel && SelectedTunnel is not null;
+    public bool ShowTopologyEmptyDetails => !ShowTopologyServerDetails && !ShowTopologyTunnelDetails;
 
     public ISshMasterClient SshClient => _sshClient;
     public TunnelOrchestrator TunnelOrchestrator => _tunnelOrchestrator;
@@ -186,14 +191,52 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
-    partial void OnSelectedServerChanged(ServerItemViewModel? value) =>
+    partial void OnSelectedServerChanged(ServerItemViewModel? value)
+    {
         OnPropertyChanged(nameof(HasSelectedServer));
+        if (!_isFiltering && value is not null)
+        {
+            TopologySelectionIsTunnel = false;
+            if (InspectorTabIndex != 0)
+                InspectorTabIndex = 0;
+        }
+        NotifyTopologySelectionFlags();
+    }
 
     partial void OnSelectedTunnelChanged(TunnelItemViewModel? value)
     {
         OnPropertyChanged(nameof(HasSelectedTunnel));
-        if (value is not null && InspectorTabIndex == 0)
-            InspectorTabIndex = 1;
+        if (!_isFiltering && value is not null)
+        {
+            TopologySelectionIsTunnel = true;
+            if (InspectorTabIndex != 1)
+                InspectorTabIndex = 1;
+        }
+        NotifyTopologySelectionFlags();
+    }
+
+    partial void OnTopologySelectionIsTunnelChanged(bool value) =>
+        NotifyTopologySelectionFlags();
+
+    public void FocusTopologyServer(ServerItemViewModel? server)
+    {
+        if (server is null) return;
+        SelectedServer = server;
+        TopologySelectionIsTunnel = false;
+    }
+
+    public void FocusTopologyTunnel(TunnelItemViewModel? tunnel)
+    {
+        if (tunnel is null) return;
+        SelectedTunnel = tunnel;
+        TopologySelectionIsTunnel = true;
+    }
+
+    private void NotifyTopologySelectionFlags()
+    {
+        OnPropertyChanged(nameof(ShowTopologyServerDetails));
+        OnPropertyChanged(nameof(ShowTopologyTunnelDetails));
+        OnPropertyChanged(nameof(ShowTopologyEmptyDetails));
     }
 
     partial void OnBenchmarkErrorTextChanged(string value) =>
@@ -387,7 +430,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task ProbeServerAsync(ServerItemViewModel? item)
     {
         item ??= SelectedServer;
-        if (item is null) return;
+        if (item is null || item.Status == ServerStatus.Checking) return;
 
         var settings = BuildCurrentSettings();
         var sshErrors = ServerValidator.ValidateSshSettings(settings);
@@ -570,7 +613,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task RefreshTunnelAsync(TunnelItemViewModel? item)
     {
         item ??= SelectedTunnel;
-        if (item is null) return;
+        if (item is null || item.State == TunnelLiveState.Checking) return;
 
         var serverA = _allServers.FirstOrDefault(s => s.Id == item.Model.ServerAId)?.Model;
         var serverB = _allServers.FirstOrDefault(s => s.Id == item.Model.ServerBId)?.Model;
@@ -597,14 +640,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             var ifaceB = taskB.Result.Interfaces.FirstOrDefault(i => i.InterfaceName == item.Model.InterfaceB);
             item.ApplyLiveStatus(ifaceA, ifaceB);
 
-            if (ifaceA is not null && ifaceB is not null)
-            {
-                var ping = await _tunnelOrchestrator.PingTunnelAsync(item.Model, serverA, settings);
-                item.ApplyPingSummary(ping);
-                if (ping.Ipv4?.Reachable == true || ping.Ipv6?.Reachable == true)
-                    item.State = TunnelLiveState.Up;
-            }
-            StatusBanner = $"[{item.DirectionDisplay}] {item.StatusText} ({item.RttDisplay})";
+            StatusBanner = $"[{item.DirectionDisplay}] {item.StatusText}";
         }
         catch (Exception ex)
         {
@@ -632,6 +668,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             StatusBanner = $"[{item.DirectionDisplay}] Пинг IPv4/IPv6...";
             var ping = await _tunnelOrchestrator.PingTunnelAsync(item.Model, serverA, BuildCurrentSettings());
             item.ApplyPingSummary(ping);
+            if (ping.Ipv4?.Reachable == true || ping.Ipv6?.Reachable == true)
+                UpdateCounts();
             StatusBanner = $"[{item.DirectionDisplay}] RTT: {item.RttDisplay}";
         }
         catch (Exception ex)
@@ -672,6 +710,23 @@ public sealed partial class MainWindowViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusBanner = $"Ошибка удаления туннеля: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task PingAllTunnelsAsync()
+    {
+        if (_allTunnels.Count == 0) return;
+        IsBusy = true;
+        StatusBanner = $"Пинг {_allTunnels.Count} туннелей...";
+        try
+        {
+            await Task.WhenAll(_allTunnels.Select(PingTunnelAsync));
+            StatusBanner = "Пинг всех туннелей завершён.";
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 
@@ -1072,47 +1127,55 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void ApplyFilter()
     {
-        var selectedServerId = SelectedServer?.Id;
-        var selectedTunnelId = SelectedTunnel?.Id;
-        var query = SearchText.Trim();
-
-        Servers.Clear();
-        foreach (var s in _allServers.OrderBy(x => x.Slug, StringComparer.OrdinalIgnoreCase))
+        _isFiltering = true;
+        try
         {
-            if (string.IsNullOrEmpty(query) ||
-                s.Slug.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                s.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                s.Addresses.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                Servers.Add(s);
-            }
-        }
+            var selectedServerId = SelectedServer?.Id;
+            var selectedTunnelId = SelectedTunnel?.Id;
+            var query = SearchText.Trim();
 
-        Tunnels.Clear();
-        foreach (var t in _allTunnels.OrderBy(x => x.Model.SubnetIndex))
+            Servers.Clear();
+            foreach (var s in _allServers.OrderBy(x => x.Slug, StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrEmpty(query) ||
+                    s.Slug.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    s.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    s.Addresses.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    Servers.Add(s);
+                }
+            }
+
+            Tunnels.Clear();
+            foreach (var t in _allTunnels.OrderBy(x => x.Model.SubnetIndex))
+            {
+                if (string.IsNullOrEmpty(query) ||
+                    t.DirectionDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    t.InterfacePair.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    t.SubnetsDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    t.CommentDisplay.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    Tunnels.Add(t);
+                }
+            }
+
+            SelectedServer = selectedServerId.HasValue
+                ? Servers.FirstOrDefault(x => x.Id == selectedServerId.Value) ?? Servers.FirstOrDefault()
+                : Servers.FirstOrDefault();
+
+            SelectedTunnel = selectedTunnelId.HasValue
+                ? Tunnels.FirstOrDefault(x => x.Id == selectedTunnelId.Value) ?? Tunnels.FirstOrDefault()
+                : Tunnels.FirstOrDefault();
+
+            var selectedBenchId = SelectedBenchmarkTunnel?.Id;
+            SelectedBenchmarkTunnel = selectedBenchId.HasValue
+                ? _allTunnels.FirstOrDefault(x => x.Id == selectedBenchId.Value) ?? _allTunnels.FirstOrDefault()
+                : _allTunnels.FirstOrDefault();
+        }
+        finally
         {
-            if (string.IsNullOrEmpty(query) ||
-                t.DirectionDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                t.InterfacePair.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                t.SubnetsDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                t.CommentDisplay.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                Tunnels.Add(t);
-            }
+            _isFiltering = false;
         }
-
-        SelectedServer = selectedServerId.HasValue
-            ? Servers.FirstOrDefault(x => x.Id == selectedServerId.Value) ?? Servers.FirstOrDefault()
-            : Servers.FirstOrDefault();
-
-        SelectedTunnel = selectedTunnelId.HasValue
-            ? Tunnels.FirstOrDefault(x => x.Id == selectedTunnelId.Value) ?? Tunnels.FirstOrDefault()
-            : Tunnels.FirstOrDefault();
-
-        var selectedBenchId = SelectedBenchmarkTunnel?.Id;
-        SelectedBenchmarkTunnel = selectedBenchId.HasValue
-            ? _allTunnels.FirstOrDefault(x => x.Id == selectedBenchId.Value) ?? _allTunnels.FirstOrDefault()
-            : _allTunnels.FirstOrDefault();
     }
 
     private void ApplyBenchmarkFilter()

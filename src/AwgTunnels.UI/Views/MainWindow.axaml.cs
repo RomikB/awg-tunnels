@@ -1,4 +1,6 @@
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using AwgTunnels.Core.Models;
@@ -28,6 +30,9 @@ public partial class MainWindow : Window
         vm.PickOpenJsonPathAsync = PickOpenJsonPathAsync;
         vm.PickOpenKeyPathAsync = PickOpenKeyPathAsync;
         vm.PickSaveKeyPathAsync = PickSaveKeyPathAsync;
+
+        TopologyCanvasControl.ServerClicked += s => vm.FocusTopologyServer(s);
+        TopologyCanvasControl.TunnelClicked += t => vm.FocusTopologyTunnel(t);
     }
 
     private async Task<Server?> OpenServerEditorAsync(Server server, bool isNew, AppSettings settings)
@@ -151,5 +156,22 @@ public partial class MainWindow : Window
 
         var file = await StorageProvider.SaveFilePickerAsync(options);
         return file?.Path.LocalPath;
+    }
+
+    private void OnServersGridTapped(object? sender, TappedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm && vm.SelectedServer is not null)
+            vm.InspectorTabIndex = 0;
+    }
+
+    private void OnTunnelsGridTapped(object? sender, TappedEventArgs e)
+    {
+        if (DataContext is MainWindowViewModel vm && vm.SelectedTunnel is not null)
+            vm.InspectorTabIndex = 1;
+    }
+
+    private void OnResetTopologyLayoutClick(object? sender, RoutedEventArgs e)
+    {
+        TopologyCanvasControl.ResetAutoLayout();
     }
 }
