@@ -78,6 +78,28 @@ public sealed class BenchmarkTests : IDisposable
     }
 
     [Fact]
+    public void Iperf3JsonParser_WithWarningPrefix_ExtractsJsonAndParses()
+    {
+        const string noisyUdpOutput = """
+            warning: UDP block size 1380 exceeds TCP MSS 1368, may result in fragmentation / drops
+            {
+              "end": {
+                "sum": {
+                  "bits_per_second": 19900000.0,
+                  "jitter_ms": 0.31,
+                  "lost_percent": 0.0
+                }
+              }
+            }
+            """;
+
+        var res = Iperf3JsonParser.Parse(noisyUdpOutput, BenchmarkProtocol.Udp, "forward");
+        Assert.Equal(19900000.0, res.BitrateBps);
+        Assert.Equal(0.31, res.JitterMs);
+        Assert.Equal(0.0, res.LossPercent);
+    }
+
+    [Fact]
     public void Iperf3JsonParser_TcpBidir_SumsBothDirections()
     {
         const string bidirJson = """

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_VERSION="0.4.0"
+readonly SCRIPT_VERSION="0.4.1"
 readonly SELF_PATH="/usr/local/sbin/awg-master"
 readonly DEFAULT_REPO="RomikB/awg-tunnels"
 readonly DEFAULT_REF="main"
@@ -741,23 +741,36 @@ cmd_iperf3_client() {
     [ -n "$bitrate" ] && args+=(-b "$bitrate")
 
     local hard_timeout=$((duration + 25))
+    local err_file=""
+    err_file="$(mktemp)"
     local out=""
+    local err_out=""
     local rc=0
-    out="$(timeout "${hard_timeout}s" "${args[@]}" 2>&1)" || rc=$?
+    out="$(timeout "${hard_timeout}s" "${args[@]}" 2>"$err_file")" || rc=$?
+    if [ -f "$err_file" ]; then
+        err_out="$(cat "$err_file")"
+        rm -f "$err_file"
+    fi
 
     local trimmed_start=""
     trimmed_start="$(printf '%s' "$out" | sed -n '1{s/^[[:space:]]*//;p;}')"
     if [ "$json_mode" -eq 1 ]; then
-        if [[ "$trimmed_start" == \{* ]]; then
+        if [[ "$trimmed_start" == \{* ]] || printf '%s' "$out" | grep -qE '"end"|"error"'; then
             printf '%s\n' "$out"
-            if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q '"end"'; then
+            if printf '%s' "$out" | grep -q '"end"'; then
                 exit 0
             fi
             exit "$rc"
         fi
-        json_fail 1 "${out:-iperf3 client failed with exit code ${rc}}"
+        local err_msg="$err_out"
+        [ -n "$err_msg" ] || err_msg="$out"
+        [ -n "$err_msg" ] || err_msg="iperf3 client failed with exit code ${rc}"
+        json_fail 1 "$err_msg"
     else
         printf '%s\n' "$out"
+        if [ -n "$err_out" ]; then
+            printf '%s\n' "$err_out" >&2
+        fi
         exit "$rc"
     fi
 }

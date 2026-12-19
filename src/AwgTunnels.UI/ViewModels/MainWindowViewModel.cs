@@ -16,6 +16,20 @@ public enum AppSection
     Settings
 }
 
+public sealed partial class BenchmarkDirectionOption : ObservableObject
+{
+    public BenchmarkDirectionMode Mode { get; }
+
+    [ObservableProperty]
+    private string _label = string.Empty;
+
+    public BenchmarkDirectionOption(BenchmarkDirectionMode mode, string label)
+    {
+        Mode = mode;
+        _label = label;
+    }
+}
+
 public sealed partial class MainWindowViewModel : ObservableObject
 {
     private readonly AppDatabase _db;
@@ -66,7 +80,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _swapBenchmarkRoles;
     [ObservableProperty] private string _benchmarkRolesSummary = "Выберите туннель.";
     [ObservableProperty] private int _benchmarkAddressFamilyIndex; // 0: v4, 1: v6
-    [ObservableProperty] private int _benchmarkDirectionIndex = 2; // 0: fwd, 1: rev, 2: both seq, 3: bidir
+    [ObservableProperty] private BenchmarkDirectionOption _selectedBenchmarkDirection;
     [ObservableProperty] private int _benchmarkProtocolIndex; // 0: TCP, 1: UDP
     [ObservableProperty] private int _benchmarkDurationSeconds = 5;
     [ObservableProperty] private int _benchmarkParallelStreams = 1;
@@ -78,7 +92,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string _benchmarkErrorText = string.Empty;
 
     public IReadOnlyList<BenchmarkPreset> BenchmarkPresetList { get; } = BenchmarkPresets.All;
-    public ObservableCollection<string> BenchmarkDirectionOptions { get; } = [];
+    public ObservableCollection<BenchmarkDirectionOption> BenchmarkDirectionOptions { get; } =
+    [
+        new(BenchmarkDirectionMode.Forward, "A → B (от клиента к серверу)"),
+        new(BenchmarkDirectionMode.Reverse, "B → A (reverse -R)"),
+        new(BenchmarkDirectionMode.BothSequential, "Обе стороны по очереди"),
+        new(BenchmarkDirectionMode.Bidir, "Одновременно (bidir)")
+    ];
     public ObservableCollection<ServerItemViewModel> Servers { get; } = [];
     public ObservableCollection<TunnelItemViewModel> Tunnels { get; } = [];
     public ObservableCollection<BenchmarkRunItemViewModel> BenchmarkRuns { get; } = [];
@@ -140,6 +160,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _tunnelOrchestrator = tunnelOrchestrator;
         _benchmarkOrchestrator = benchmarkOrchestrator;
         _applyTheme = applyTheme;
+        _selectedBenchmarkDirection = BenchmarkDirectionOptions[2];
 
         _sshClient.CommandLogged += OnCommandLogged;
     }
@@ -191,13 +212,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         SelectedPresetDescription = value.Description;
         BenchmarkProtocolIndex = value.Protocol == BenchmarkProtocol.Udp ? 1 : 0;
-        BenchmarkDirectionIndex = value.DirectionMode switch
-        {
-            BenchmarkDirectionMode.Reverse => 1,
-            BenchmarkDirectionMode.BothSequential => 2,
-            BenchmarkDirectionMode.Bidir => 3,
-            _ => 0
-        };
+        SelectedBenchmarkDirection = BenchmarkDirectionOptions.First(o => o.Mode == value.DirectionMode);
         BenchmarkDurationSeconds = value.DurationSeconds;
         BenchmarkParallelStreams = value.ParallelStreams;
         BenchmarkPacketSizesText = value.PacketSizesText;
@@ -902,13 +917,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         var protocol = BenchmarkProtocolIndex == 1 ? BenchmarkProtocol.Udp : BenchmarkProtocol.Tcp;
-        var directionMode = BenchmarkDirectionIndex switch
-        {
-            1 => BenchmarkDirectionMode.Reverse,
-            2 => BenchmarkDirectionMode.BothSequential,
-            3 => BenchmarkDirectionMode.Bidir,
-            _ => BenchmarkDirectionMode.Forward
-        };
+        var directionMode = SelectedBenchmarkDirection.Mode;
         var af = BenchmarkAddressFamilyIndex == 1 ? BenchmarkAddressFamily.Ipv6 : BenchmarkAddressFamily.Ipv4;
 
         var request = new BenchmarkMatrixRequest
@@ -1131,17 +1140,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     private void RefreshBenchmarkRoleAndDirectionLabels()
     {
-        var savedIdx = BenchmarkDirectionIndex is >= 0 and <= 3 ? BenchmarkDirectionIndex : 2;
         var t = SelectedBenchmarkTunnel;
         if (t is null)
         {
             BenchmarkRolesSummary = "Выберите туннель.";
-            BenchmarkDirectionOptions.Clear();
-            BenchmarkDirectionOptions.Add("A → B (от клиента к серверу)");
-            BenchmarkDirectionOptions.Add("B → A (reverse -R)");
-            BenchmarkDirectionOptions.Add("Обе стороны по очереди");
-            BenchmarkDirectionOptions.Add("Одновременно (bidir)");
-            BenchmarkDirectionIndex = savedIdx;
+            BenchmarkDirectionOptions[0].Label = "A → B (от клиента к серверу)";
+            BenchmarkDirectionOptions[1].Label = "B → A (reverse -R)";
+            BenchmarkDirectionOptions[2].Label = "Обе стороны по очереди";
+            BenchmarkDirectionOptions[3].Label = "Одновременно (bidir)";
             return;
         }
 
@@ -1157,12 +1163,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         BenchmarkRolesSummary = $"Клиент iperf3 (-c): {clientSlug} ({clientIp})   ⇄   Сервер iperf3 (-s): {serverSlug} ({serverIp})";
 
-        BenchmarkDirectionOptions.Clear();
-        BenchmarkDirectionOptions.Add($"{clientSlug} → {serverSlug} (от клиента к серверу)");
-        BenchmarkDirectionOptions.Add($"{serverSlug} → {clientSlug} (reverse -R)");
-        BenchmarkDirectionOptions.Add($"Обе стороны ({clientSlug}→{serverSlug}, затем {serverSlug}→{clientSlug})");
-        BenchmarkDirectionOptions.Add($"Одновременно ({clientSlug} ↔ {serverSlug}, bidir)");
-        BenchmarkDirectionIndex = savedIdx;
+        BenchmarkDirectionOptions[0].Label = $"{clientSlug} → {serverSlug} (от клиента к серверу)";
+        BenchmarkDirectionOptions[1].Label = $"{serverSlug} → {clientSlug} (reverse -R)";
+        BenchmarkDirectionOptions[2].Label = $"Обе стороны ({clientSlug}→{serverSlug}, затем {serverSlug}→{clientSlug})";
+        BenchmarkDirectionOptions[3].Label = $"Одновременно ({clientSlug} ↔ {serverSlug}, bidir)";
     }
 
     private void UpdateCounts()

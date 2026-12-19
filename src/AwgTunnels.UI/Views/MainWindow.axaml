@@ -137,8 +137,7 @@
               <DataGridTextColumn Header="Адреса (домен / v4 / v6)" Binding="{Binding Addresses}" Width="*" MinWidth="170" />
               <DataGridTextColumn Header="SSH" Binding="{Binding SshEndpoint}" Width="*" MinWidth="150" />
               <DataGridTextColumn Header="Master" Binding="{Binding MasterVersion}" Width="82" MinWidth="72" />
-              <DataGridTextColumn Header="Утилиты" Binding="{Binding ToolsSummary}" Width="96" MinWidth="80" />
-              <DataGridTextColumn Header="WG PubKey" Binding="{Binding WgPublicKeyShort}" Width="118" MinWidth="102" />
+              <DataGridTextColumn Header="Утилиты" Binding="{Binding ToolsSummary}" Width="144" MinWidth="120" />
               <DataGridTemplateColumn Header="Действия" Width="162">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate x:CompileBindings="False">
@@ -405,9 +404,15 @@
                 <TextBlock Grid.Row="3" Grid.Column="0" Text="Направление" VerticalAlignment="Center" Margin="0,0,8,8" />
                 <ComboBox Grid.Row="3" Grid.Column="1"
                           ItemsSource="{Binding BenchmarkDirectionOptions}"
-                          SelectedIndex="{Binding BenchmarkDirectionIndex}"
+                          SelectedItem="{Binding SelectedBenchmarkDirection}"
                           HorizontalAlignment="Stretch"
-                          Margin="0,0,16,8" />
+                          Margin="0,0,16,8">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:BenchmarkDirectionOption">
+                      <TextBlock Text="{Binding Label}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
 
                 <TextBlock Grid.Row="3" Grid.Column="2" Text="Протокол / Парам." VerticalAlignment="Center" Margin="0,0,8,8" />
                 <StackPanel Grid.Row="3" Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
