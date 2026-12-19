@@ -103,11 +103,12 @@ public sealed partial class ServerItemViewModel : ObservableObject
         OsName = string.IsNullOrWhiteSpace(Model.OsName) ? "—" : Model.OsName;
         KernelVersion = string.IsNullOrWhiteSpace(Model.KernelVersion) ? "—" : Model.KernelVersion;
 
-        var tools = new List<string>(3);
+        var tools = new List<string>(4);
         if (Model.HasWg && Model.HasWgQuick) tools.Add("WG");
         else if (Model.HasWg) tools.Add("wg");
         if (Model.HasAwg) tools.Add("AWG");
         if (Model.HasIperf3) tools.Add("iperf3");
+        if (Model.HasNft) tools.Add("nft");
         ToolsSummary = tools.Count > 0 ? string.Join(" · ", tools) : "—";
 
         if (string.IsNullOrWhiteSpace(Model.WgPublicKey))

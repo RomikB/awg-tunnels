@@ -17,7 +17,7 @@ Contract between the desktop client (`AwgTunnels.Core` / `AwgTunnels.UI`) and th
 
 ---
 
-## Stage 1–2 & 4 Commands (Implemented in `0.4.0`)
+## Commands (Implemented in `0.5.0`)
 
 ### `--version` / `-v`
 Prints `awg-master <version>`.
@@ -31,7 +31,7 @@ Collects host metadata, installed tool availability, and the server's WireGuard 
 ```json
 {
   "ok": true,
-  "version": "0.3.0",
+  "version": "0.5.0",
   "hostname": "de1",
   "os": "Ubuntu 24.04.5 LTS",
   "kernel": "6.8.0-45-generic",
@@ -39,9 +39,13 @@ Collects host metadata, installed tool availability, and the server's WireGuard 
     "wg": true,
     "wg_quick": true,
     "awg": false,
-    "iperf3": false
+    "iperf3": false,
+    "nft": true,
+    "ip": true
   },
-  "wg_public_key": "xK9a...="
+  "wg_public_key": "xK9a...=",
+  "default_wan_v4": "eth0",
+  "default_wan_v6": "eth0"
 }
 ```
 
@@ -70,14 +74,104 @@ Ensures the server has a single shared WireGuard private key at `/etc/wireguard/
 ### `wg create [options] --json`
 Requires `wireguard-tools` (`wg` and `wg-quick`) to be installed by the user (does **not** auto-install). Creates `/etc/wireguard/<iface>.conf` (`0600`), runs `wg-quick up <iface>` (removing the config if startup fails), and enables `wg-quick@<iface>`.
 
-Options: `--iface`, `--ipv4`, `--ipv6`, `--peer-pubkey`, `--peer-ipv4`, `--peer-ipv6`, `[--listen-port]`, `[--endpoint]`, `[--keepalive]`, `[--force]`, `[--json]`.
+Options: `--iface`, `--ipv4`, `--ipv6`, `--peer-pubkey`, `--peer-ipv4`, `--peer-ipv6`, `[--listen-port]`, `[--endpoint]`, `[--keepalive]`, `[--transit]`, `[--force]`, `[--json]`.
+
+When `--transit` is specified, `Table = off` is added to `[Interface]` and `AllowedIPs = 0.0.0.0/0, ::/0` is set in `[Peer]` (`--peer-ipv4`/`--peer-ipv6` become optional). Local `/30` and `/126` kernel routes from `Address` remain in `main`, so server-to-server `ping` and `iperf3` continue working.
 
 ```json
 {
   "ok": true,
   "iface": "wg-nl1-4o1",
   "listen_port": 51820,
-  "public_key": "xK9a...="
+  "public_key": "xK9a...=",
+  "transit": false
+}
+```
+
+### `wg set-transit --iface <name> --enabled true|false [--peer-ipv4 <cidr>] [--peer-ipv6 <cidr>] --json`
+Toggles transit mode (`Table = off`, `AllowedIPs = 0.0.0.0/0, ::/0`) on an existing WireGuard interface without losing keys or `ListenPort`. When disabling (`--enabled false`), `--peer-ipv4` and `--peer-ipv6` are required to restore narrow `AllowedIPs`. Rolls back the previous config if `wg-quick up` fails.
+
+```json
+{
+  "ok": true,
+  "iface": "wg-nl1-4o1",
+  "transit": true,
+  "changed": true
+}
+```
+
+### `wg ingress-sync --iface <name> --ipv4 <gw/24> --ipv6 <gw/64> --listen-port <port> [--peers-b64 <b64>|--peers-stdin] --json`
+Creates or updates an ingress WireGuard hub interface (`/etc/wireguard/<iface>.conf`, `0600`). Peer list is supplied via `--peers-b64` or `stdin`, one peer per line (no `jq` required):
+
+```text
+<pubkey> <ipv4/32> <ipv6/128> [endpoint=<host:port>] [keepalive=<sec>] [extra_allowed=<cidr1,cidr2>]
+```
+
+The optional `endpoint=`, `keepalive=`, and `extra_allowed=` tokens are reserved for future outbound-initiated (`OutboundInitiator`) ingress nodes. If the interface is already up with the same `Address` and `ListenPort`, peers are applied live via `wg syncconf` without dropping active sessions (`"reloaded_live": true`). Otherwise `wg-quick up` is run and `wg-quick@<iface>` is enabled.
+
+```json
+{
+  "ok": true,
+  "iface": "wg-in-1",
+  "listen_port": 51850,
+  "public_key": "xK9a...=",
+  "peer_count": 3,
+  "reloaded_live": true
+}
+```
+
+### `route sync [--manifest-b64 <b64>] --json`
+Declaratively replaces `awg-tunnels` L3 PBR routing state using a text manifest passed via `--manifest-b64` or `stdin`:
+
+```text
+RETURN <cidr> <iface>
+FORWARD <cidr> <next_iface> <table_id 200-299> <prio 10100-10999>
+EXIT <cidr> <wan_iface|auto>
+MSS <on|off>
+```
+
+Writes `/etc/sysctl.d/99-awg-tunnels.conf` (`ip_forward=1`, `ipv6.conf.all.forwarding=1`, `rp_filter=2` on involved WG interfaces), rebuilds `ip -4/-6 rule` (`prio 10050` for `table 190` RETURN routes, `prio 10100..10999` for `table 200..299` FORWARD routes), atomically recreates isolated `nftables` `table inet awg_tunnels` (TCP MSS clamping, cross-subnet isolation, IPv4/IPv6 NAT masquerade on Exit), persists `/etc/awg-tunnels/routing.conf` (`0600`), and enables `awg-routing.service`. Returns soft `warnings` when IPv6 default route is missing or UFW has `DEFAULT_FORWARD_POLICY!=ACCEPT`.
+
+```json
+{
+  "ok": true,
+  "return_count": 4,
+  "forward_count": 2,
+  "exit_count": 2,
+  "mss": true,
+  "warnings": []
+}
+```
+
+### `route apply --json`
+Re-applies persisted `/etc/awg-tunnels/routing.conf` in soft mode (missing WG interfaces are skipped with warnings). Executed by `awg-routing.service` on boot.
+
+### `route status --json`
+Returns current kernel forwarding flags, `nftables` table presence, `awg-routing.service` state, `ip rule` counts, detected WAN interfaces, and UFW/IPv6 warnings.
+
+```json
+{
+  "ok": true,
+  "has_config": true,
+  "ip_forward_v4": true,
+  "ip_forward_v6": true,
+  "nft_table_present": true,
+  "service_enabled": true,
+  "rule_count_v4": 2,
+  "rule_count_v6": 2,
+  "default_wan_v4": "eth0",
+  "default_wan_v6": "eth0",
+  "warnings": []
+}
+```
+
+### `route clear --json`
+Removes all `ip -4/-6 rule` entries at priorities `10050` and `10100..10999`, flushes routing tables `190` and referenced `200..299`, deletes `table inet awg_tunnels`, removes `/etc/awg-tunnels/routing.conf`, and disables `awg-routing.service`.
+
+```json
+{
+  "ok": true,
+  "cleared": true
 }
 ```
 
@@ -176,6 +270,9 @@ Runs `iperf3 -c ... -J` bound to the local tunnel IP and prints the native `iper
   - `<idx>`: `1`, `2`, `3`, … for parallel tunnels with the same peer/transport/direction
 
 - **Internal addressing (always dual-stack):**
-  - IPv4 pool: default `10.200.0.0/16`, `/30` per tunnel (16,384 tunnels). Side A = `.1/30`, Side B = `.2/30`.
-  - IPv6 pool: random RFC 4193 ULA prefix `fdXX:XXXX:XXXX::/48`, `/126` per tunnel (`<prefix>:<idx+1 hex>::1/126`, `::2/126`, 65,535 tunnels).
-  - `AllowedIPs`: tunnel peer addresses only (`<peer_ipv4>/32, <peer_ipv6>/128`).
+  - Inter-server IPv4 pool: default `10.200.0.0/16`, `/30` per tunnel (16,384 tunnels). Side A = `.1/30`, Side B = `.2/30`.
+  - Inter-server IPv6 pool: random RFC 4193 ULA prefix `fdXX:XXXX:XXXX::/48`, `/126` per tunnel (hextet `0x0001..0x7fff`, `::1/126`, `::2/126`).
+  - Ingress IPv4 pool: default `10.210.0.0/16`, `/24` per ingress node (gateway `.1/24`, clients `.2/32 .. .254/32`).
+  - Ingress IPv6 pool: same ULA `/48`, `/64` per ingress node (hextet `0x8001..0xffff`, gateway `::1/64`, clients `::2/128 .. ::fe/128`).
+  - Ingress interface naming: `<proto>-in-<N>` (e.g., `wg-in-1`, `awg-in-1`, ≤ 15 chars).
+  - `AllowedIPs`: tunnel peer addresses only (`<peer_ipv4>/32, <peer_ipv6>/128`) in standard mode, or `0.0.0.0/0, ::/0` with `Table = off` in transit mode.

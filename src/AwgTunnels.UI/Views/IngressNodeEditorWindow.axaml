@@ -1,0 +1,102 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AwgTunnels.UI.ViewModels"
+        xmlns:models="using:AwgTunnels.Core.Models"
+        x:Class="AwgTunnels.UI.Views.IngressNodeEditorWindow"
+        x:DataType="vm:IngressNodeEditorViewModel"
+        Title="{Binding WindowTitle}"
+        Width="580"
+        Height="560"
+        MinWidth="500"
+        MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+  <DockPanel Margin="16">
+    <!-- Footer -->
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+      <Border Classes="card" IsVisible="{Binding HasValidationMessage}" BorderBrush="{DynamicResource StatusErrorBrush}">
+        <TextBlock Text="{Binding ValidationMessage}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" FontSize="12" />
+      </Border>
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Grid.Column="0" Text="При сохранении интерфейс создаётся или обновляется на сервере."
+                   FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap" />
+        <Button Grid.Column="1" Content="Отмена" Margin="0,0,8,0" Command="{Binding CancelCommand}" />
+        <Button Grid.Column="2" Content="{Binding SaveButtonText}" Classes="accent" Command="{Binding SaveCommand}" IsEnabled="{Binding !IsSaving}" />
+      </Grid>
+    </StackPanel>
+
+    <!-- Form -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="12" Margin="0,0,8,0">
+        <TextBlock Text="Параметры входного узла (dual-stack IPv4 + IPv6)" FontWeight="SemiBold" FontSize="14" />
+
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="Сервер" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="0" Grid.Column="1"
+                    ItemsSource="{Binding AvailableServers}"
+                    SelectedItem="{Binding SelectedServer}"
+                    IsEnabled="{Binding CanSelectServer}"
+                    HorizontalAlignment="Stretch"
+                    Margin="0,0,0,8">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="models:Server">
+                <TextBlock Text="{Binding Slug}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="Имя интерфейса" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding InterfaceName}" MaxLength="15"
+                   IsEnabled="{Binding CanSelectServer}"
+                   FontFamily="Consolas,Menlo,monospace" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="Внешний Endpoint" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="2" Grid.Column="1" SelectedIndex="{Binding EndpointFamilyIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+            <ComboBoxItem Content="IPv4 (адрес сервера)" />
+            <ComboBoxItem Content="IPv6 (адрес сервера)" />
+            <ComboBoxItem Content="Домен (доменное имя сервера)" />
+          </ComboBox>
+
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="UDP ListenPort" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+            <NumericUpDown Value="{Binding ListenPort}" Minimum="1" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
+            <Button Content="Случайный"
+                    ToolTip.Tip="Выбрать случайный свободный порт с учётом туннелей и входных узлов"
+                    Command="{Binding RandomizePortCommand}" />
+          </StackPanel>
+
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="DNS (IPv4 / IPv6)" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <Grid Grid.Row="4" Grid.Column="1" ColumnDefinitions="*,8,*" Margin="0,0,0,8">
+            <TextBox Grid.Column="0" Text="{Binding DnsV4}" Watermark="1.1.1.1" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
+            <TextBox Grid.Column="2" Text="{Binding DnsV6}" Watermark="2606:4700:4700::1111" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
+          </Grid>
+
+          <TextBlock Grid.Row="5" Grid.Column="0" Text="MTU (опционально)" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding MtuText}" Watermark="авто (например, 1380 или 1420)" Width="220" HorizontalAlignment="Left" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="6" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="7" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <CheckBox Grid.Row="7" Grid.Column="1" Content="Входной узел включён" IsChecked="{Binding IsEnabled}" />
+        </Grid>
+
+        <Border Classes="card" Background="{DynamicResource SurfaceBannerBrush}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Выделенные клиентские подсети (WireGuard Hub)" FontWeight="SemiBold" FontSize="12" />
+            <Grid ColumnDefinitions="95,*" RowDefinitions="Auto,Auto,Auto">
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 /24:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,4" />
+              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Ipv4SubnetPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,4" />
+
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv6 /64:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,4" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Ipv6SubnetPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,4" />
+
+              <TextBlock Grid.Row="2" Grid.Column="0" Text="Endpoint:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,0" />
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding EndpointPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

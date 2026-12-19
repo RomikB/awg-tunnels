@@ -13,7 +13,10 @@ public sealed class AppSettings
     public string? SshKeyPassphrase { get; set; }
 
     public string Ipv4PoolCidr { get; set; } = "10.200.0.0/16";
+    public string IngressIpv4PoolCidr { get; set; } = "10.210.0.0/16";
     public string Ipv6PoolPrefix { get; set; } = GenerateRandomUlaPrefix();
+    public string DefaultClientDnsV4 { get; set; } = "1.1.1.1";
+    public string DefaultClientDnsV6 { get; set; } = "2606:4700:4700::1111";
     public int PortRangeStart { get; set; } = 51820;
     public int PortRangeEnd { get; set; } = 52820;
     public string ThemeVariant { get; set; } = "Dark";
@@ -26,7 +29,10 @@ public sealed class AppSettings
         SshPrivateKeyText = SshPrivateKeyText,
         SshKeyPassphrase = SshKeyPassphrase,
         Ipv4PoolCidr = Ipv4PoolCidr,
+        IngressIpv4PoolCidr = IngressIpv4PoolCidr,
         Ipv6PoolPrefix = Ipv6PoolPrefix,
+        DefaultClientDnsV4 = DefaultClientDnsV4,
+        DefaultClientDnsV6 = DefaultClientDnsV6,
         PortRangeStart = PortRangeStart,
         PortRangeEnd = PortRangeEnd,
         ThemeVariant = ThemeVariant

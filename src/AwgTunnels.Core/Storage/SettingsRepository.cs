@@ -11,7 +11,10 @@ public sealed class SettingsRepository(AppDatabase db)
     private const string KeySshKeyPassphrase = "ssh_key_passphrase";
 
     private const string KeyIpv4Pool = "ipv4_pool_cidr";
+    private const string KeyIngressIpv4Pool = "ingress_ipv4_pool_cidr";
     private const string KeyIpv6Pool = "ipv6_pool_prefix";
+    private const string KeyDefaultClientDnsV4 = "default_client_dns_v4";
+    private const string KeyDefaultClientDnsV6 = "default_client_dns_v6";
     private const string KeyPortStart = "port_range_start";
     private const string KeyPortEnd = "port_range_end";
     private const string KeyTheme = "theme_variant";
@@ -57,8 +60,23 @@ public sealed class SettingsRepository(AppDatabase db)
         else
             needsPersist = true;
 
+        if (dict.TryGetValue(KeyIngressIpv4Pool, out var ingV4) && !string.IsNullOrWhiteSpace(ingV4))
+            settings.IngressIpv4PoolCidr = ingV4;
+        else
+            needsPersist = true;
+
         if (dict.TryGetValue(KeyIpv6Pool, out var v6) && !string.IsNullOrWhiteSpace(v6))
             settings.Ipv6PoolPrefix = v6;
+        else
+            needsPersist = true;
+
+        if (dict.TryGetValue(KeyDefaultClientDnsV4, out var dnsV4) && !string.IsNullOrWhiteSpace(dnsV4))
+            settings.DefaultClientDnsV4 = dnsV4;
+        else
+            needsPersist = true;
+
+        if (dict.TryGetValue(KeyDefaultClientDnsV6, out var dnsV6) && !string.IsNullOrWhiteSpace(dnsV6))
+            settings.DefaultClientDnsV6 = dnsV6;
         else
             needsPersist = true;
 
@@ -96,7 +114,10 @@ public sealed class SettingsRepository(AppDatabase db)
             (KeySshKeyText, settings.SshPrivateKeyText?.Trim() ?? string.Empty),
             (KeySshKeyPassphrase, settings.SshKeyPassphrase ?? string.Empty),
             (KeyIpv4Pool, settings.Ipv4PoolCidr.Trim()),
+            (KeyIngressIpv4Pool, settings.IngressIpv4PoolCidr.Trim()),
             (KeyIpv6Pool, settings.Ipv6PoolPrefix.Trim()),
+            (KeyDefaultClientDnsV4, settings.DefaultClientDnsV4.Trim()),
+            (KeyDefaultClientDnsV6, settings.DefaultClientDnsV6.Trim()),
             (KeyPortStart, settings.PortRangeStart.ToString()),
             (KeyPortEnd, settings.PortRangeEnd.ToString()),
             (KeyTheme, settings.ThemeVariant.Trim())

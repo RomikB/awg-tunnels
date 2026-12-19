@@ -12,6 +12,8 @@ public enum AppSection
 {
     Dashboard,
     Topology,
+    Clients,
+    Routes,
     Benchmarks,
     Settings
 }
@@ -36,16 +38,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly ServerRepository _serverRepo;
     private readonly SettingsRepository _settingsRepo;
     private readonly TunnelRepository _tunnelRepo;
+    private readonly IngressRepository _ingressRepo;
+    private readonly RouteChainRepository _routeChainRepo;
     private readonly BenchmarkRepository _benchmarkRepo;
     private readonly WorkspaceTransferService _transferService;
     private readonly ISshMasterClient _sshClient;
     private readonly TunnelOrchestrator _tunnelOrchestrator;
+    private readonly IngressOrchestrator _ingressOrchestrator;
+    private readonly RoutingOrchestrator _routingOrchestrator;
     private readonly BenchmarkOrchestrator _benchmarkOrchestrator;
     private readonly Action<string> _applyTheme;
 
     private readonly List<ServerItemViewModel> _allServers = [];
     private readonly List<TunnelItemViewModel> _allTunnels = [];
+    private readonly List<IngressNodeItemViewModel> _allIngressNodes = [];
+    private readonly List<IngressClient> _allIngressClients = [];
+    private readonly List<RouteChain> _allRouteChains = [];
     private readonly List<BenchmarkRunItemViewModel> _allBenchmarks = [];
+    private readonly Dictionary<Guid, WgStatusResult> _lastWgStatusByServer = [];
+    private readonly HashSet<Guid> _pendingClearServerIds = [];
     private CancellationTokenSource? _benchmarkCts;
     private bool _isFiltering;
 
@@ -69,11 +80,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     // Pools & Theme
     [ObservableProperty] private string _ipv4PoolCidr = "10.200.0.0/16";
+    [ObservableProperty] private string _ingressIpv4PoolCidr = "10.210.0.0/16";
     [ObservableProperty] private string _ipv6PoolPrefix = string.Empty;
+    [ObservableProperty] private string _defaultClientDnsV4 = "1.1.1.1";
+    [ObservableProperty] private string _defaultClientDnsV6 = "2606:4700:4700::1111";
     [ObservableProperty] private int _portRangeStart = 51820;
     [ObservableProperty] private int _portRangeEnd = 52820;
     [ObservableProperty] private int _themeIndex;
     [ObservableProperty] private bool _includeSecretsInExport;
+
+    // Ingress & Clients (Phase 3)
+    [ObservableProperty] private IngressNodeItemViewModel? _selectedIngressNode;
+    [ObservableProperty] private string _ingressServerFilter = "Все серверы";
+    [ObservableProperty] private string _selectedIngressNodeSummary = "Выберите входной узел выше.";
+
+    // Routes & Topology Highlights (Phase 4)
+    [ObservableProperty] private RouteChainItemViewModel? _selectedRouteChain;
+    [ObservableProperty] private TopologyRouteHighlightOption? _selectedTopologyRouteHighlight;
+    [ObservableProperty] private RouteChainHighlight? _highlightedTopologyRoute;
+    [ObservableProperty] private IReadOnlySet<Guid> _ingressServerIds = new HashSet<Guid>();
+    [ObservableProperty] private IReadOnlySet<Guid> _exitServerIds = new HashSet<Guid>();
+    [ObservableProperty] private bool _hasPendingRouteChanges;
+    [ObservableProperty] private string _routeWarningsText = string.Empty;
+    public bool HasRouteWarnings => !string.IsNullOrWhiteSpace(RouteWarningsText);
 
     // Benchmarks (Stage 4: iperf3)
     [ObservableProperty] private TunnelItemViewModel? _selectedBenchmarkTunnel;
@@ -103,6 +132,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     ];
     public ObservableCollection<ServerItemViewModel> Servers { get; } = [];
     public ObservableCollection<TunnelItemViewModel> Tunnels { get; } = [];
+    public ObservableCollection<IngressNodeItemViewModel> IngressNodes { get; } = [];
+    public ObservableCollection<IngressClientItemViewModel> SelectedNodeClients { get; } = [];
+    public ObservableCollection<string> IngressServerFilterOptions { get; } = ["Все серверы"];
+    public ObservableCollection<RouteChainItemViewModel> RouteChains { get; } = [];
+    public ObservableCollection<TopologyRouteHighlightOption> TopologyRouteHighlightOptions { get; } = [new("Без подсветки", null)];
     public ObservableCollection<BenchmarkRunItemViewModel> BenchmarkRuns { get; } = [];
     public ObservableCollection<CommandLogEntry> CommandLogs { get; } = [];
 
@@ -122,36 +156,51 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public bool IsDashboardActive => ActiveSection == AppSection.Dashboard;
     public bool IsTopologyActive => ActiveSection == AppSection.Topology;
+    public bool IsClientsActive => ActiveSection == AppSection.Clients;
+    public bool IsRoutesActive => ActiveSection == AppSection.Routes;
     public bool IsBenchmarksActive => ActiveSection == AppSection.Benchmarks;
     public bool IsSettingsActive => ActiveSection == AppSection.Settings;
     public bool HasSelectedServer => SelectedServer is not null;
     public bool HasSelectedTunnel => SelectedTunnel is not null;
+    public bool HasSelectedIngressNode => SelectedIngressNode is not null;
     public bool ShowTopologyServerDetails => !TopologySelectionIsTunnel && SelectedServer is not null;
     public bool ShowTopologyTunnelDetails => TopologySelectionIsTunnel && SelectedTunnel is not null;
     public bool ShowTopologyEmptyDetails => !ShowTopologyServerDetails && !ShowTopologyTunnelDetails;
 
     public ISshMasterClient SshClient => _sshClient;
     public TunnelOrchestrator TunnelOrchestrator => _tunnelOrchestrator;
+    public IngressOrchestrator IngressOrchestrator => _ingressOrchestrator;
+    public RoutingOrchestrator RoutingOrchestrator => _routingOrchestrator;
+    public RouteChainRepository RouteChainRepo => _routeChainRepo;
 
     // UI dialog/clipboard hooks wired by MainWindow code-behind
     public Func<Server, bool, AppSettings, Task<Server?>>? OpenServerEditorAsync { get; set; }
     public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, AppSettings, Task<Tunnel?>>? OpenTunnelEditorAsync { get; set; }
+    public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, IReadOnlyList<IngressNode>, AppSettings, IngressNode?, Task<IngressNode?>>? OpenIngressNodeEditorAsync { get; set; }
+    public Func<IngressNode, Server, IReadOnlyList<IngressClient>, AppSettings, IngressClient?, Task<IngressClient?>>? OpenIngressClientEditorAsync { get; set; }
+    public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, IReadOnlyList<IngressNode>, RouteChain?, Task<RouteChain?>>? OpenRouteChainEditorAsync { get; set; }
+    public Func<string, string, string, string, Task>? OpenClientQrWindowAsync { get; set; }
     public Func<string, Task<bool>>? ConfirmDeleteAsync { get; set; }
     public Func<string, Task>? CopyToClipboardAsync { get; set; }
     public Func<string, Task<string?>>? PickSaveJsonPathAsync { get; set; }
     public Func<Task<string?>>? PickOpenJsonPathAsync { get; set; }
     public Func<Task<string?>>? PickOpenKeyPathAsync { get; set; }
     public Func<string, Task<string?>>? PickSaveKeyPathAsync { get; set; }
+    public Func<string, Task<string?>>? PickSaveConfPathAsync { get; set; }
 
     public MainWindowViewModel(
         AppDatabase db,
         ServerRepository serverRepo,
         SettingsRepository settingsRepo,
         TunnelRepository tunnelRepo,
+        IngressRepository ingressRepo,
+        RouteChainRepository routeChainRepo,
         BenchmarkRepository benchmarkRepo,
         WorkspaceTransferService transferService,
         ISshMasterClient sshClient,
         TunnelOrchestrator tunnelOrchestrator,
+        IngressOrchestrator ingressOrchestrator,
+        RoutingOrchestrator routingOrchestrator,
         BenchmarkOrchestrator benchmarkOrchestrator,
         Action<string> applyTheme)
     {
@@ -159,10 +208,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _serverRepo = serverRepo;
         _settingsRepo = settingsRepo;
         _tunnelRepo = tunnelRepo;
+        _ingressRepo = ingressRepo;
+        _routeChainRepo = routeChainRepo;
         _benchmarkRepo = benchmarkRepo;
         _transferService = transferService;
         _sshClient = sshClient;
         _tunnelOrchestrator = tunnelOrchestrator;
+        _ingressOrchestrator = ingressOrchestrator;
+        _routingOrchestrator = routingOrchestrator;
         _benchmarkOrchestrator = benchmarkOrchestrator;
         _applyTheme = applyTheme;
         _selectedBenchmarkDirection = BenchmarkDirectionOptions[2];
@@ -174,8 +227,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsDashboardActive));
         OnPropertyChanged(nameof(IsTopologyActive));
+        OnPropertyChanged(nameof(IsClientsActive));
+        OnPropertyChanged(nameof(IsRoutesActive));
         OnPropertyChanged(nameof(IsBenchmarksActive));
         OnPropertyChanged(nameof(IsSettingsActive));
+    }
+
+    partial void OnSelectedTopologyRouteHighlightChanged(TopologyRouteHighlightOption? value)
+    {
+        HighlightedTopologyRoute = value?.Highlight;
+    }
+
+    partial void OnRouteWarningsTextChanged(string value) =>
+        OnPropertyChanged(nameof(HasRouteWarnings));
+
+    partial void OnSelectedIngressNodeChanged(IngressNodeItemViewModel? value)
+    {
+        OnPropertyChanged(nameof(HasSelectedIngressNode));
+        RefreshSelectedNodeClients();
+    }
+
+    partial void OnIngressServerFilterChanged(string value)
+    {
+        if (!_isFiltering)
+            ApplyIngressFilter();
     }
 
     partial void OnSshAuthModeIndexChanged(int value)
@@ -284,6 +359,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ActiveSection = section switch
         {
             "Topology" => AppSection.Topology,
+            "Clients" => AppSection.Clients,
+            "Routes" => AppSection.Routes,
             "Benchmarks" => AppSection.Benchmarks,
             "Settings" => AppSection.Settings,
             _ => AppSection.Dashboard
@@ -325,11 +402,31 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _allBenchmarks.Add(new BenchmarkRunItemViewModel(run, ResolveTunnelLabel(run.TunnelId), slugA, slugB));
             }
 
+            _allIngressClients.Clear();
+            _allIngressClients.AddRange(await _ingressRepo.GetAllClientsAsync());
+            _allRouteChains.Clear();
+            _allRouteChains.AddRange(await _routeChainRepo.GetAllAsync());
+
+            var dbIngressNodes = await _ingressRepo.GetAllNodesAsync();
+            _allIngressNodes.Clear();
+            foreach (var node in dbIngressNodes)
+            {
+                var server = _allServers.FirstOrDefault(s => s.Id == node.ServerId)?.Model;
+                var total = _allIngressClients.Count(c => c.IngressNodeId == node.Id);
+                var active = _allIngressClients.Count(c => c.IngressNodeId == node.Id && c.IsEnabled);
+                var nodeVm = new IngressNodeItemViewModel(node, server, total, active);
+                nodeVm.RouteSummary = FormatRouteSummaryForNode(node.Id);
+                _allIngressNodes.Add(nodeVm);
+            }
+
             ApplyFilter();
+            RefreshIngressServerFilterOptions();
+            ApplyIngressFilter();
+            RebuildRouteChainsViewModels();
             RefreshBenchmarkRoleAndDirectionLabels();
             ApplyBenchmarkFilter();
             UpdateCounts();
-            StatusBanner = $"Загружено серверов: {_allServers.Count}, туннелей: {_allTunnels.Count}, замеров: {_allBenchmarks.Count}";
+            StatusBanner = $"Загружено серверов: {_allServers.Count}, туннелей: {_allTunnels.Count}, входных узлов: {_allIngressNodes.Count}, маршрутов: {_allRouteChains.Count}";
         }
         catch (Exception ex)
         {
@@ -415,7 +512,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 .ToHashSet();
             _allTunnels.RemoveAll(t => removedTunnelIds.Contains(t.Id));
             _allBenchmarks.RemoveAll(b => removedTunnelIds.Contains(b.Model.TunnelId));
+            var removedNodeIds = _allIngressNodes
+                .Where(n => n.ServerId == item.Id)
+                .Select(n => n.Id)
+                .ToHashSet();
+            _allIngressNodes.RemoveAll(n => removedNodeIds.Contains(n.Id));
+            _allIngressClients.RemoveAll(c => removedNodeIds.Contains(c.IngressNodeId));
+            _allRouteChains.RemoveAll(rc => removedNodeIds.Contains(rc.IngressNodeId));
+            _lastWgStatusByServer.Remove(item.Id);
             ApplyFilter();
+            RefreshIngressServerFilterOptions();
+            ApplyIngressFilter();
+            RebuildRouteChainsViewModels();
             ApplyBenchmarkFilter();
             UpdateCounts();
             StatusBanner = $"Сервер '{item.Slug}' удалён.";
@@ -460,6 +568,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             item.Model.HasWgQuick = info.Tools?.WgQuick == true;
             item.Model.HasAwg = info.Tools?.Awg == true;
             item.Model.HasIperf3 = info.Tools?.Iperf3 == true;
+            item.Model.HasNft = info.Tools?.Nft == true;
             if (!string.IsNullOrWhiteSpace(info.WgPublicKey))
                 item.Model.WgPublicKey = info.WgPublicKey;
             item.Model.LastCheckedUtc = now;
@@ -1070,7 +1179,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SshPrivateKeyText = string.IsNullOrWhiteSpace(SshPrivateKeyText) ? null : SshPrivateKeyText.Trim(),
         SshKeyPassphrase = string.IsNullOrEmpty(SshKeyPassphrase) ? null : SshKeyPassphrase,
         Ipv4PoolCidr = Ipv4PoolCidr.Trim(),
+        IngressIpv4PoolCidr = IngressIpv4PoolCidr.Trim(),
         Ipv6PoolPrefix = Ipv6PoolPrefix.Trim(),
+        DefaultClientDnsV4 = DefaultClientDnsV4.Trim(),
+        DefaultClientDnsV6 = DefaultClientDnsV6.Trim(),
         PortRangeStart = PortRangeStart,
         PortRangeEnd = PortRangeEnd,
         ThemeVariant = ThemeIndex == 1 ? "Light" : "Dark"
@@ -1085,7 +1197,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SshKeyPassphrase = s.SshKeyPassphrase ?? string.Empty;
 
         Ipv4PoolCidr = s.Ipv4PoolCidr;
+        IngressIpv4PoolCidr = s.IngressIpv4PoolCidr;
         Ipv6PoolPrefix = s.Ipv6PoolPrefix;
+        DefaultClientDnsV4 = s.DefaultClientDnsV4;
+        DefaultClientDnsV6 = s.DefaultClientDnsV6;
         PortRangeStart = s.PortRangeStart;
         PortRangeEnd = s.PortRangeEnd;
         ThemeIndex = string.Equals(s.ThemeVariant, "Light", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
@@ -1239,6 +1354,651 @@ public sealed partial class MainWindowViewModel : ObservableObject
         OnPropertyChanged(nameof(ErrorServersCount));
         OnPropertyChanged(nameof(TotalTunnelsCount));
         OnPropertyChanged(nameof(UpTunnelsCount));
+    }
+
+    [RelayCommand]
+    private async Task AddIngressNodeAsync()
+    {
+        if (OpenIngressNodeEditorAsync is null) return;
+        if (_allServers.Count == 0)
+        {
+            StatusBanner = "Сначала добавьте хотя бы один сервер.";
+            return;
+        }
+
+        var servers = _allServers.Select(s => s.Model).ToList();
+        var tunnels = _allTunnels.Select(t => t.Model).ToList();
+        var nodes = _allIngressNodes.Select(n => n.Model).ToList();
+
+        var created = await OpenIngressNodeEditorAsync(servers, tunnels, nodes, BuildCurrentSettings(), null);
+        if (created is null) return;
+
+        var server = _allServers.FirstOrDefault(s => s.Id == created.ServerId)?.Model;
+        var vm = new IngressNodeItemViewModel(created, server, 0, 0)
+        {
+            RouteSummary = FormatRouteSummaryForNode(created.Id)
+        };
+        _allIngressNodes.Add(vm);
+        RefreshIngressServerFilterOptions();
+        ApplyIngressFilter();
+        SelectedIngressNode = vm;
+        StatusBanner = $"Входной узел '{created.InterfaceName}' на {vm.ServerSlug} создан.";
+        await SyncIngressNodeAsync(vm);
+    }
+
+    [RelayCommand]
+    private async Task EditIngressNodeAsync(IngressNodeItemViewModel? item)
+    {
+        item ??= SelectedIngressNode;
+        if (item is null || OpenIngressNodeEditorAsync is null) return;
+
+        var servers = _allServers.Select(s => s.Model).ToList();
+        var tunnels = _allTunnels.Select(t => t.Model).ToList();
+        var nodes = _allIngressNodes.Select(n => n.Model).ToList();
+
+        var updated = await OpenIngressNodeEditorAsync(servers, tunnels, nodes, BuildCurrentSettings(), item.Model);
+        if (updated is null) return;
+
+        var server = _allServers.FirstOrDefault(s => s.Id == updated.ServerId)?.Model;
+        var total = _allIngressClients.Count(c => c.IngressNodeId == updated.Id);
+        var active = _allIngressClients.Count(c => c.IngressNodeId == updated.Id && c.IsEnabled);
+        item.UpdateFromModel(updated, server, total, active);
+        ApplyIngressFilter();
+        RefreshSelectedNodeClients();
+        StatusBanner = $"Входной узел '{updated.InterfaceName}' обновлён.";
+    }
+
+    [RelayCommand]
+    private async Task SyncIngressNodeAsync(IngressNodeItemViewModel? item)
+    {
+        item ??= SelectedIngressNode;
+        if (item is null) return;
+
+        var server = _allServers.FirstOrDefault(s => s.Id == item.ServerId)?.Model;
+        if (server is null)
+        {
+            StatusBanner = $"Сервер для узла '{item.InterfaceName}' не найден.";
+            return;
+        }
+
+        item.State = TunnelLiveState.Checking;
+        try
+        {
+            var settings = BuildCurrentSettings();
+            var res = await _ingressOrchestrator.SyncNodeAsync(item.Model, server, settings);
+            var wgStatus = await _sshClient.GetWgStatusAsync(server, settings);
+            _lastWgStatusByServer[server.Id] = wgStatus;
+            ApplyWgStatusToIngressServer(server.Id, wgStatus);
+
+            var mode = res?.ReloadedLive == true ? "live syncconf" : "wg-quick";
+            StatusBanner = item.Model.IsEnabled
+                ? $"[{server.Slug}] Узел '{item.InterfaceName}' синхронизирован ({mode}, устройств: {res?.PeerCount ?? 0})."
+                : $"[{server.Slug}] Узел '{item.InterfaceName}' отключён.";
+        }
+        catch (Exception ex)
+        {
+            item.State = TunnelLiveState.Error;
+            item.LastError = ex.Message;
+            StatusBanner = $"[{server.Slug}] Ошибка синхронизации '{item.InterfaceName}': {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteIngressNodeAsync(IngressNodeItemViewModel? item)
+    {
+        item ??= SelectedIngressNode;
+        if (item is null) return;
+
+        if (ConfirmDeleteAsync is not null)
+        {
+            var ok = await ConfirmDeleteAsync($"Удалить входной узел '{item.InterfaceName}' на {item.ServerSlug} вместе со всеми устройствами и привязанными маршрутами?");
+            if (!ok) return;
+        }
+
+        var server = _allServers.FirstOrDefault(s => s.Id == item.ServerId)?.Model;
+        var warnings = await _ingressOrchestrator.DeleteNodeAsync(item.Model, server, BuildCurrentSettings());
+        _allIngressNodes.Remove(item);
+        _allIngressClients.RemoveAll(c => c.IngressNodeId == item.Id);
+        foreach (var removed in _allRouteChains.Where(rc => rc.IngressNodeId == item.Id))
+        {
+            _pendingClearServerIds.Add(item.ServerId);
+            foreach (var h in removed.Hops)
+            {
+                _pendingClearServerIds.Add(h.FromServerId);
+                _pendingClearServerIds.Add(h.ToServerId);
+            }
+        }
+        _allRouteChains.RemoveAll(rc => rc.IngressNodeId == item.Id);
+        RefreshIngressServerFilterOptions();
+        ApplyIngressFilter();
+        RebuildRouteChainsViewModels();
+        StatusBanner = warnings.Count == 0
+            ? $"Входной узел '{item.InterfaceName}' удалён."
+            : $"Входной узел удалён с предупреждениями: {string.Join("; ", warnings)}";
+    }
+
+    [RelayCommand]
+    private async Task RefreshIngressStatusesAsync()
+    {
+        var serverIds = _allIngressNodes.Select(n => n.ServerId).Distinct().ToList();
+        if (serverIds.Count == 0)
+        {
+            StatusBanner = "Нет входных узлов для обновления.";
+            return;
+        }
+
+        IsBusy = true;
+        var settings = BuildCurrentSettings();
+        var okCount = 0;
+        var errCount = 0;
+        try
+        {
+            foreach (var sid in serverIds)
+            {
+                var server = _allServers.FirstOrDefault(s => s.Id == sid)?.Model;
+                if (server is null) continue;
+
+                try
+                {
+                    var wgStatus = await _sshClient.GetWgStatusAsync(server, settings);
+                    _lastWgStatusByServer[sid] = wgStatus;
+                    ApplyWgStatusToIngressServer(sid, wgStatus);
+                    okCount++;
+                }
+                catch (Exception ex)
+                {
+                    errCount++;
+                    foreach (var n in _allIngressNodes.Where(n => n.ServerId == sid))
+                    {
+                        n.State = TunnelLiveState.Error;
+                        n.LastError = ex.Message;
+                    }
+                }
+            }
+
+            StatusBanner = errCount == 0
+                ? $"Статусы входных узлов обновлены (серверов: {okCount})."
+                : $"Статусы обновлены: OK {okCount}, ошибок {errCount}.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task AddIngressClientAsync()
+    {
+        if (SelectedIngressNode is null || OpenIngressClientEditorAsync is null) return;
+        var server = _allServers.FirstOrDefault(s => s.Id == SelectedIngressNode.ServerId)?.Model;
+        if (server is null) return;
+
+        var existingClients = _allIngressClients.Where(c => c.IngressNodeId == SelectedIngressNode.Id).ToList();
+        var saved = await OpenIngressClientEditorAsync(SelectedIngressNode.Model, server, existingClients, BuildCurrentSettings(), null);
+        if (saved is null) return;
+
+        _allIngressClients.Add(saved);
+        UpdateNodeClientCounts(SelectedIngressNode);
+        RefreshSelectedNodeClients();
+        StatusBanner = $"Устройство '{saved.Name}' добавлено в {SelectedIngressNode.InterfaceName}.";
+    }
+
+    [RelayCommand]
+    private async Task EditIngressClientAsync(IngressClientItemViewModel? item)
+    {
+        if (item is null || SelectedIngressNode is null || OpenIngressClientEditorAsync is null) return;
+        var server = _allServers.FirstOrDefault(s => s.Id == SelectedIngressNode.ServerId)?.Model;
+        if (server is null) return;
+
+        var existingClients = _allIngressClients.Where(c => c.IngressNodeId == SelectedIngressNode.Id).ToList();
+        var saved = await OpenIngressClientEditorAsync(SelectedIngressNode.Model, server, existingClients, BuildCurrentSettings(), item.Model);
+        if (saved is null) return;
+
+        var idx = _allIngressClients.FindIndex(c => c.Id == saved.Id);
+        if (idx >= 0) _allIngressClients[idx] = saved;
+        UpdateNodeClientCounts(SelectedIngressNode);
+        RefreshSelectedNodeClients();
+        StatusBanner = $"Устройство '{saved.Name}' обновлено.";
+    }
+
+    [RelayCommand]
+    private async Task ToggleIngressClientAsync(IngressClientItemViewModel? item)
+    {
+        if (item is null || SelectedIngressNode is null) return;
+        var server = _allServers.FirstOrDefault(s => s.Id == SelectedIngressNode.ServerId)?.Model;
+        if (server is null) return;
+
+        var updated = item.Model.Clone();
+        updated.IsEnabled = !updated.IsEnabled;
+
+        try
+        {
+            await _ingressOrchestrator.SaveClientAndSyncAsync(SelectedIngressNode.Model, updated, server, BuildCurrentSettings());
+            var idx = _allIngressClients.FindIndex(c => c.Id == updated.Id);
+            if (idx >= 0) _allIngressClients[idx] = updated;
+            UpdateNodeClientCounts(SelectedIngressNode);
+            RefreshSelectedNodeClients();
+            StatusBanner = updated.IsEnabled
+                ? $"Устройство '{updated.Name}' включено."
+                : $"Устройство '{updated.Name}' отключено.";
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Ошибка переключения устройства '{item.Name}': {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task DeleteIngressClientAsync(IngressClientItemViewModel? item)
+    {
+        if (item is null || SelectedIngressNode is null) return;
+        var server = _allServers.FirstOrDefault(s => s.Id == SelectedIngressNode.ServerId)?.Model;
+        if (server is null) return;
+
+        if (ConfirmDeleteAsync is not null)
+        {
+            var ok = await ConfirmDeleteAsync($"Удалить устройство '{item.Name}' из '{SelectedIngressNode.InterfaceName}'?");
+            if (!ok) return;
+        }
+
+        try
+        {
+            await _ingressOrchestrator.DeleteClientAndSyncAsync(SelectedIngressNode.Model, item.Model, server, BuildCurrentSettings());
+            _allIngressClients.RemoveAll(c => c.Id == item.Id);
+            UpdateNodeClientCounts(SelectedIngressNode);
+            RefreshSelectedNodeClients();
+            StatusBanner = $"Устройство '{item.Name}' удалено.";
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Ошибка удаления устройства '{item.Name}': {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task CopyIngressClientConfigAsync(IngressClientItemViewModel? item)
+    {
+        if (item is null || SelectedIngressNode is null || CopyToClipboardAsync is null) return;
+        var server = _allServers.FirstOrDefault(s => s.Id == SelectedIngressNode.ServerId)?.Model;
+        if (server is null) return;
+
+        try
+        {
+            var conf = ClientConfigBuilder.Build(SelectedIngressNode.Model, item.Model, server);
+            await CopyToClipboardAsync(conf);
+            StatusBanner = $"Конфигурация '{item.Name}' скопирована в буфер обмена.";
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Не удалось собрать конфиг: {ex.Message}";
+        }
+    }
+
+    [RelayCommand]
+    private async Task ShowIngressClientQrAsync(IngressClientItemViewModel? item)
+    {
+        if (item is null || SelectedIngressNode is null || OpenClientQrWindowAsync is null) return;
+        var server = _allServers.FirstOrDefault(s => s.Id == SelectedIngressNode.ServerId)?.Model;
+        if (server is null) return;
+
+        try
+        {
+            var conf = ClientConfigBuilder.Build(SelectedIngressNode.Model, item.Model, server);
+            await OpenClientQrWindowAsync(item.Name, SelectedIngressNode.InterfaceName, server.Slug, conf);
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Не удалось сформировать QR-код: {ex.Message}";
+        }
+    }
+
+    private void RefreshIngressServerFilterOptions()
+    {
+        var previous = IngressServerFilter;
+        _isFiltering = true;
+        try
+        {
+            IngressServerFilterOptions.Clear();
+            IngressServerFilterOptions.Add("Все серверы");
+            foreach (var slug in _allServers.Select(s => s.Slug).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                IngressServerFilterOptions.Add(slug);
+
+            IngressServerFilter = IngressServerFilterOptions.Contains(previous) ? previous : "Все серверы";
+        }
+        finally
+        {
+            _isFiltering = false;
+        }
+    }
+
+    private void ApplyIngressFilter()
+    {
+        var selectedId = SelectedIngressNode?.Id;
+        var filterSlug = IngressServerFilter;
+        var showAll = string.IsNullOrWhiteSpace(filterSlug) || filterSlug == "Все серверы";
+
+        IngressNodes.Clear();
+        foreach (var node in _allIngressNodes.OrderBy(n => n.ServerSlug, StringComparer.OrdinalIgnoreCase).ThenBy(n => n.Model.SubnetIndex))
+        {
+            if (showAll || string.Equals(node.ServerSlug, filterSlug, StringComparison.OrdinalIgnoreCase))
+                IngressNodes.Add(node);
+        }
+
+        SelectedIngressNode = selectedId.HasValue
+            ? IngressNodes.FirstOrDefault(n => n.Id == selectedId.Value) ?? IngressNodes.FirstOrDefault()
+            : IngressNodes.FirstOrDefault();
+
+        RefreshSelectedNodeClients();
+    }
+
+    private void RefreshSelectedNodeClients()
+    {
+        SelectedNodeClients.Clear();
+        var node = SelectedIngressNode;
+        if (node is null)
+        {
+            SelectedIngressNodeSummary = "Выберите входной узел выше.";
+            return;
+        }
+
+        var clients = _allIngressClients
+            .Where(c => c.IngressNodeId == node.Id)
+            .OrderBy(c => c.HostIndex)
+            .ToList();
+
+        WgInterfaceStatus? ifaceStatus = null;
+        if (_lastWgStatusByServer.TryGetValue(node.ServerId, out var wgStatus))
+            ifaceStatus = wgStatus.Interfaces.FirstOrDefault(i => string.Equals(i.InterfaceName, node.InterfaceName, StringComparison.OrdinalIgnoreCase));
+
+        foreach (var c in clients)
+        {
+            var cvm = new IngressClientItemViewModel(c);
+            if (ifaceStatus is not null)
+            {
+                var peer = ifaceStatus.Peers.FirstOrDefault(p => string.Equals(p.PublicKey, c.PublicKey, StringComparison.Ordinal));
+                cvm.ApplyLivePeerStatus(peer);
+            }
+            SelectedNodeClients.Add(cvm);
+        }
+
+        var activeCount = clients.Count(c => c.IsEnabled);
+        SelectedIngressNodeSummary = $"{node.ServerSlug} · {node.InterfaceName} · {node.Model.Ipv4Subnet} · {node.Model.Ipv6Subnet} · устройств: {activeCount}/{clients.Count}";
+    }
+
+    private void UpdateNodeClientCounts(IngressNodeItemViewModel node)
+    {
+        var total = _allIngressClients.Count(c => c.IngressNodeId == node.Id);
+        var active = _allIngressClients.Count(c => c.IngressNodeId == node.Id && c.IsEnabled);
+        node.UpdateClientsCount(total, active);
+    }
+
+    private void ApplyWgStatusToIngressServer(Guid serverId, WgStatusResult wgStatus)
+    {
+        foreach (var node in _allIngressNodes.Where(n => n.ServerId == serverId))
+        {
+            var ifaceStatus = wgStatus.Interfaces.FirstOrDefault(i =>
+                string.Equals(i.InterfaceName, node.InterfaceName, StringComparison.OrdinalIgnoreCase));
+            var total = _allIngressClients.Count(c => c.IngressNodeId == node.Id);
+            var active = _allIngressClients.Count(c => c.IngressNodeId == node.Id && c.IsEnabled);
+            node.ApplyLiveStatus(ifaceStatus, total, active);
+        }
+
+        if (SelectedIngressNode?.ServerId == serverId)
+            RefreshSelectedNodeClients();
+    }
+
+    private string FormatRouteSummaryForNode(Guid ingressNodeId)
+    {
+        var chain = _allRouteChains.FirstOrDefault(c => c.IngressNodeId == ingressNodeId && c.IsDefault)
+                    ?? _allRouteChains.FirstOrDefault(c => c.IngressNodeId == ingressNodeId);
+        return chain is null ? "—" : chain.Name;
+    }
+
+    [RelayCommand]
+    private async Task AddRouteChainAsync()
+    {
+        if (OpenRouteChainEditorAsync is null) return;
+        if (_allIngressNodes.Count == 0)
+        {
+            StatusBanner = "Сначала создайте входной узел в разделе «Клиенты».";
+            return;
+        }
+
+        var saved = await OpenRouteChainEditorAsync(
+            _allServers.Select(s => s.Model).ToList(),
+            _allTunnels.Select(t => t.Model).ToList(),
+            _allIngressNodes.Select(n => n.Model).ToList(),
+            null);
+        if (saved is null) return;
+
+        _allRouteChains.Add(saved);
+        RebuildRouteChainsViewModels();
+        SelectedRouteChain = RouteChains.FirstOrDefault(r => r.Id == saved.Id);
+        StatusBanner = $"Маршрут '{saved.Name}' сохранён. Нажмите «Применить маршруты» для активации на серверах.";
+    }
+
+    [RelayCommand]
+    private async Task EditRouteChainAsync(RouteChainItemViewModel? item)
+    {
+        item ??= SelectedRouteChain;
+        if (item is null || OpenRouteChainEditorAsync is null) return;
+
+        var oldServerIds = item.GetInvolvedServerIds();
+        var saved = await OpenRouteChainEditorAsync(
+            _allServers.Select(s => s.Model).ToList(),
+            _allTunnels.Select(t => t.Model).ToList(),
+            _allIngressNodes.Select(n => n.Model).ToList(),
+            item.Model);
+        if (saved is null) return;
+
+        foreach (var sid in oldServerIds)
+            _pendingClearServerIds.Add(sid);
+
+        var idx = _allRouteChains.FindIndex(c => c.Id == saved.Id);
+        if (idx >= 0) _allRouteChains[idx] = saved;
+        RebuildRouteChainsViewModels();
+        SelectedRouteChain = RouteChains.FirstOrDefault(r => r.Id == saved.Id);
+        StatusBanner = $"Маршрут '{saved.Name}' обновлён. Нажмите «Применить маршруты».";
+    }
+
+    [RelayCommand]
+    private async Task ToggleRouteChainAsync(RouteChainItemViewModel? item)
+    {
+        item ??= SelectedRouteChain;
+        if (item is null) return;
+
+        var oldServerIds = item.GetInvolvedServerIds();
+        var updated = item.Model.Clone();
+        updated.IsEnabled = !updated.IsEnabled;
+        updated.LastAppliedUtc = null;
+
+        await _routeChainRepo.UpsertAsync(updated);
+        foreach (var sid in oldServerIds)
+            _pendingClearServerIds.Add(sid);
+
+        var idx = _allRouteChains.FindIndex(c => c.Id == updated.Id);
+        if (idx >= 0) _allRouteChains[idx] = updated;
+        RebuildRouteChainsViewModels();
+        StatusBanner = updated.IsEnabled
+            ? $"Маршрут '{updated.Name}' включён (требуется «Применить маршруты»)."
+            : $"Маршрут '{updated.Name}' отключён (требуется «Применить маршруты» для снятия правил).";
+    }
+
+    [RelayCommand]
+    private async Task DeleteRouteChainAsync(RouteChainItemViewModel? item)
+    {
+        item ??= SelectedRouteChain;
+        if (item is null) return;
+
+        if (ConfirmDeleteAsync is not null)
+        {
+            var ok = await ConfirmDeleteAsync($"Удалить маршрут '{item.Name}'? (Для снятия правил на серверах затем нажмите «Применить маршруты».)");
+            if (!ok) return;
+        }
+
+        foreach (var sid in item.GetInvolvedServerIds())
+            _pendingClearServerIds.Add(sid);
+
+        await _routeChainRepo.DeleteAsync(item.Id);
+        _allRouteChains.RemoveAll(c => c.Id == item.Id);
+        RebuildRouteChainsViewModels();
+        StatusBanner = $"Маршрут '{item.Name}' удалён. Нажмите «Применить маршруты», чтобы очистить правила на серверах.";
+    }
+
+    [RelayCommand]
+    private async Task ApplyAllRoutesAsync()
+    {
+        IsBusy = true;
+        RouteWarningsText = string.Empty;
+        StatusBanner = "Применение маршрутов на серверах...";
+        try
+        {
+            var summary = await _routingOrchestrator.ApplyAllRoutesAsync(
+                BuildCurrentSettings(),
+                _pendingClearServerIds.Count > 0 ? _pendingClearServerIds : null);
+
+            _pendingClearServerIds.Clear();
+
+            // Reload tunnels and chains to reflect updated IsTransit / LastAppliedUtc
+            var dbTunnels = await _tunnelRepo.GetAllAsync();
+            foreach (var t in dbTunnels)
+            {
+                var tvm = _allTunnels.FirstOrDefault(x => x.Id == t.Id);
+                if (tvm is not null)
+                    tvm.Model.IsTransit = t.IsTransit;
+            }
+
+            _allRouteChains.Clear();
+            _allRouteChains.AddRange(await _routeChainRepo.GetAllAsync());
+            RebuildRouteChainsViewModels();
+
+            if (summary.WarningsByServer.Count > 0)
+            {
+                RouteWarningsText = string.Join(
+                    " | ",
+                    summary.WarningsByServer.Select(kv => $"[{kv.Key}] {string.Join("; ", kv.Value)}"));
+            }
+
+            StatusBanner = summary.WarningsByServer.Count == 0
+                ? $"Маршруты применены: серверов {summary.AppliedServers}, переведено в transit {summary.TransitTunnelsEnabled}."
+                : $"Маршруты применены ({summary.AppliedServers} серв.) с предупреждениями — см. баннер выше и «Лог команд».";
+        }
+        catch (Exception ex)
+        {
+            RouteWarningsText = ex.Message;
+            StatusBanner = $"Ошибка применения маршрутов: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task CheckRouteStatusesAsync()
+    {
+        var serverIds = RouteChains
+            .SelectMany(r => r.GetInvolvedServerIds())
+            .Union(_pendingClearServerIds)
+            .Distinct()
+            .ToList();
+        if (serverIds.Count == 0)
+        {
+            StatusBanner = "Нет серверов, участвующих в маршрутах.";
+            return;
+        }
+
+        IsBusy = true;
+        var settings = BuildCurrentSettings();
+        var warnings = new List<string>();
+        var okCount = 0;
+        var errCount = 0;
+        try
+        {
+            foreach (var sid in serverIds)
+            {
+                var server = _allServers.FirstOrDefault(s => s.Id == sid)?.Model;
+                if (server is null) continue;
+                try
+                {
+                    var st = await _sshClient.GetRouteStatusAsync(server, settings);
+                    okCount++;
+                    if (st.Warnings.Count > 0)
+                        warnings.Add($"[{server.Slug}] {string.Join("; ", st.Warnings)}");
+                }
+                catch (Exception ex)
+                {
+                    errCount++;
+                    warnings.Add($"[{server.Slug}] {ex.Message}");
+                }
+            }
+
+            RouteWarningsText = warnings.Count > 0 ? string.Join(" | ", warnings) : string.Empty;
+            StatusBanner = errCount == 0
+                ? $"Статус маршрутизации проверен (серверов: {okCount}, предупреждений: {warnings.Count})."
+                : $"Проверка маршрутизации: OK {okCount}, ошибок {errCount}.";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private void HighlightRouteInTopology(RouteChainItemViewModel? item)
+    {
+        item ??= SelectedRouteChain;
+        if (item is null) return;
+
+        var opt = TopologyRouteHighlightOptions.FirstOrDefault(o => o.Highlight?.ChainId == item.Id);
+        if (opt is not null)
+            SelectedTopologyRouteHighlight = opt;
+        ActiveSection = AppSection.Topology;
+    }
+
+    private void RebuildRouteChainsViewModels()
+    {
+        var serversById = _allServers.ToDictionary(s => s.Id, s => s.Model);
+        var ingressById = _allIngressNodes.ToDictionary(n => n.Id, n => n.Model);
+        var prevSelectedId = SelectedRouteChain?.Id;
+        var prevHighlightChainId = SelectedTopologyRouteHighlight?.Highlight?.ChainId;
+
+        RouteChains.Clear();
+        foreach (var rc in _allRouteChains.OrderBy(c => c.CreatedUtc).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
+            RouteChains.Add(new RouteChainItemViewModel(rc, serversById, ingressById));
+
+        SelectedRouteChain = prevSelectedId.HasValue
+            ? RouteChains.FirstOrDefault(r => r.Id == prevSelectedId.Value) ?? RouteChains.FirstOrDefault()
+            : RouteChains.FirstOrDefault();
+
+        foreach (var node in _allIngressNodes)
+            node.RouteSummary = FormatRouteSummaryForNode(node.Id);
+
+        IngressServerIds = _allIngressNodes
+            .Where(n => n.Model.IsEnabled)
+            .Select(n => n.ServerId)
+            .ToHashSet();
+
+        ExitServerIds = RouteChains
+            .Where(r => r.IsEnabled && r.ExitServerId != Guid.Empty)
+            .Select(r => r.ExitServerId)
+            .ToHashSet();
+
+        HasPendingRouteChanges = _pendingClearServerIds.Count > 0 || RouteChains.Any(r => r.IsPending);
+
+        TopologyRouteHighlightOptions.Clear();
+        TopologyRouteHighlightOptions.Add(new TopologyRouteHighlightOption("Без подсветки", null));
+        foreach (var rc in RouteChains)
+        {
+            var hl = rc.ToHighlight();
+            if (hl is not null)
+                TopologyRouteHighlightOptions.Add(new TopologyRouteHighlightOption(rc.Name, hl));
+        }
+
+        SelectedTopologyRouteHighlight = prevHighlightChainId.HasValue
+            ? TopologyRouteHighlightOptions.FirstOrDefault(o => o.Highlight?.ChainId == prevHighlightChainId.Value)
+              ?? TopologyRouteHighlightOptions[0]
+            : TopologyRouteHighlightOptions[0];
     }
 
     private void OnCommandLogged(CommandLogEntry entry)

@@ -1,0 +1,56 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AwgTunnels.UI.ViewModels"
+        x:Class="AwgTunnels.UI.Views.IngressClientEditorWindow"
+        x:DataType="vm:IngressClientEditorViewModel"
+        Title="{Binding WindowTitle}"
+        Width="540"
+        Height="430"
+        MinWidth="460"
+        MinHeight="380"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+  <DockPanel Margin="16">
+    <!-- Footer -->
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+      <Border Classes="card" IsVisible="{Binding HasValidationMessage}" BorderBrush="{DynamicResource StatusErrorBrush}">
+        <TextBlock Text="{Binding ValidationMessage}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" FontSize="12" />
+      </Border>
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Grid.Column="0" Text="Приватный ключ остаётся только локально (на сервер идёт только PublicKey)."
+                   FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap" />
+        <Button Grid.Column="1" Content="Отмена" Margin="0,0,8,0" Command="{Binding CancelCommand}" />
+        <Button Grid.Column="2" Content="{Binding SaveButtonText}" Classes="accent" Command="{Binding SaveCommand}" IsEnabled="{Binding !IsSaving}" />
+      </Grid>
+    </StackPanel>
+
+    <!-- Form -->
+    <StackPanel Spacing="12">
+      <TextBlock Text="{Binding NodeHeader}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas,Menlo,monospace" />
+
+      <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="Имя устройства *" VerticalAlignment="Center" Margin="0,0,10,8" />
+        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name}" Watermark="Например: phone, laptop, tablet" Margin="0,0,0,8" />
+
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 /32" VerticalAlignment="Center" Margin="0,0,10,8" />
+        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv4Address}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
+
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 /128" VerticalAlignment="Center" Margin="0,0,10,8" />
+        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6Address}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
+
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="PublicKey" VerticalAlignment="Center" Margin="0,0,10,8" />
+        <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+          <TextBox Grid.Column="0" Text="{Binding PublicKey}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,8,0" />
+          <Button Grid.Column="1" Content="Перегенерировать" Command="{Binding RegenerateKeysCommand}"
+                  ToolTip.Tip="Создать новую пару X25519 ключей (старый конфиг устройства перестанет работать)" />
+        </Grid>
+
+        <TextBlock Grid.Row="4" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
+        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+
+        <TextBlock Grid.Row="5" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
+        <CheckBox Grid.Row="5" Grid.Column="1" Content="Устройство включено (добавлено на сервер)" IsChecked="{Binding IsEnabled}" />
+      </Grid>
+    </StackPanel>
+  </DockPanel>
+</Window>

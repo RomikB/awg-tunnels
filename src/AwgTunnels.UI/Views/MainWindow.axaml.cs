@@ -24,12 +24,17 @@ public partial class MainWindow : Window
 
         vm.OpenServerEditorAsync = OpenServerEditorAsync;
         vm.OpenTunnelEditorAsync = OpenTunnelEditorAsync;
+        vm.OpenIngressNodeEditorAsync = OpenIngressNodeEditorAsync;
+        vm.OpenIngressClientEditorAsync = OpenIngressClientEditorAsync;
+        vm.OpenRouteChainEditorAsync = OpenRouteChainEditorAsync;
+        vm.OpenClientQrWindowAsync = OpenClientQrWindowAsync;
         vm.ConfirmDeleteAsync = ConfirmDeleteAsync;
         vm.CopyToClipboardAsync = text => Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
         vm.PickSaveJsonPathAsync = PickSaveJsonPathAsync;
         vm.PickOpenJsonPathAsync = PickOpenJsonPathAsync;
         vm.PickOpenKeyPathAsync = PickOpenKeyPathAsync;
         vm.PickSaveKeyPathAsync = PickSaveKeyPathAsync;
+        vm.PickSaveConfPathAsync = PickSaveConfPathAsync;
 
         TopologyCanvasControl.ServerClicked += s => vm.FocusTopologyServer(s);
         TopologyCanvasControl.TunnelClicked += t => vm.FocusTopologyTunnel(t);
@@ -62,6 +67,72 @@ public partial class MainWindow : Window
         var editorVm = new TunnelEditorViewModel(servers, existingTunnels, settings, orchestrator);
         var dialog = new TunnelEditorWindow { DataContext = editorVm };
         return await dialog.ShowDialog<Tunnel?>(this);
+    }
+
+    private async Task<IngressNode?> OpenIngressNodeEditorAsync(
+        IReadOnlyList<Server> servers,
+        IReadOnlyList<Tunnel> existingTunnels,
+        IReadOnlyList<IngressNode> existingNodes,
+        AppSettings settings,
+        IngressNode? editingNode)
+    {
+        if (DataContext is not MainWindowViewModel mainVm) return null;
+        var editorVm = new IngressNodeEditorViewModel(servers, existingTunnels, existingNodes, settings, mainVm.IngressOrchestrator, editingNode);
+        var dialog = new IngressNodeEditorWindow { DataContext = editorVm };
+        return await dialog.ShowDialog<IngressNode?>(this);
+    }
+
+    private async Task<IngressClient?> OpenIngressClientEditorAsync(
+        IngressNode node,
+        Server server,
+        IReadOnlyList<IngressClient> existingClients,
+        AppSettings settings,
+        IngressClient? editingClient)
+    {
+        if (DataContext is not MainWindowViewModel mainVm) return null;
+        var editorVm = new IngressClientEditorViewModel(node, server, existingClients, settings, mainVm.IngressOrchestrator, editingClient);
+        var dialog = new IngressClientEditorWindow { DataContext = editorVm };
+        return await dialog.ShowDialog<IngressClient?>(this);
+    }
+
+    private async Task<RouteChain?> OpenRouteChainEditorAsync(
+        IReadOnlyList<Server> servers,
+        IReadOnlyList<Tunnel> tunnels,
+        IReadOnlyList<IngressNode> ingressNodes,
+        RouteChain? editingChain)
+    {
+        if (DataContext is not MainWindowViewModel mainVm) return null;
+        var editorVm = new RouteChainEditorViewModel(servers, tunnels, ingressNodes, mainVm.RouteChainRepo, editingChain);
+        var dialog = new RouteChainEditorWindow { DataContext = editorVm };
+        return await dialog.ShowDialog<RouteChain?>(this);
+    }
+
+    private async Task OpenClientQrWindowAsync(string clientName, string nodeInterfaceName, string serverSlug, string configText)
+    {
+        var qrVm = new ClientQrViewModel(
+            clientName,
+            nodeInterfaceName,
+            serverSlug,
+            configText,
+            text => Clipboard?.SetTextAsync(text) ?? Task.CompletedTask,
+            PickSaveConfPathAsync);
+        var dialog = new ClientQrWindow { DataContext = qrVm };
+        await dialog.ShowDialog(this);
+    }
+
+    private async Task<string?> PickSaveConfPathAsync(string suggestedName)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Сохранить конфигурацию WireGuard",
+            SuggestedFileName = suggestedName,
+            DefaultExtension = "conf",
+            FileTypeChoices =
+            [
+                new FilePickerFileType("WireGuard Config") { Patterns = ["*.conf"] }
+            ]
+        });
+        return file?.Path.LocalPath;
     }
 
     private async Task<bool> ConfirmDeleteAsync(string message)

@@ -257,6 +257,16 @@ public sealed class BenchmarkTests : IDisposable
             throw new NotImplementedException();
         public Task<WgStatusResult> GetWgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
             throw new NotImplementedException();
+        public Task<WgSetTransitResult> SetWgTransitAsync(Server server, AppSettings settings, string interfaceName, bool enabled, string? peerIpv4Allowed = null, string? peerIpv6Allowed = null, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+        public Task<WgIngressSyncResult> SyncWgIngressAsync(Server server, AppSettings settings, WgIngressSyncRequest request, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+        public Task<RouteSyncResult> SyncRoutesAsync(Server server, AppSettings settings, string manifest, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+        public Task<RouteStatusResult> GetRouteStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+        public Task<RouteClearResult> ClearRoutesAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
+            throw new NotImplementedException();
         public Task<PingResult> PingAsync(Server server, AppSettings settings, string targetIp, int count = 2, CancellationToken ct = default) =>
             throw new NotImplementedException();
 

@@ -43,3 +43,9 @@ public enum TunnelLiveState
     Down = 4,
     Error = 5
 }
+
+public enum IngressDirection
+{
+    InboundListener = 0,
+    OutboundInitiator = 1
+}

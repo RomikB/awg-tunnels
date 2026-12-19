@@ -18,6 +18,7 @@ public sealed class Tunnel
     public string Ipv6A { get; set; } = string.Empty;
     public string Ipv6B { get; set; } = string.Empty;
     public int ListenPort { get; set; }
+    public bool IsTransit { get; set; }
     public string? Comment { get; set; }
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
 
@@ -44,6 +45,7 @@ public sealed class Tunnel
         Ipv6A = Ipv6A,
         Ipv6B = Ipv6B,
         ListenPort = ListenPort,
+        IsTransit = IsTransit,
         Comment = Comment,
         CreatedUtc = CreatedUtc
     };

@@ -187,6 +187,21 @@ public sealed class TunnelOrchestratorAndRepoTests : IDisposable
         public Task<WgStatusResult> GetWgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
             Task.FromResult(new WgStatusResult { Ok = true, WgInstalled = true, Interfaces = [] });
 
+        public Task<WgSetTransitResult> SetWgTransitAsync(Server server, AppSettings settings, string interfaceName, bool enabled, string? peerIpv4Allowed = null, string? peerIpv6Allowed = null, CancellationToken ct = default) =>
+            Task.FromResult(new WgSetTransitResult { Ok = true, InterfaceName = interfaceName, Transit = enabled, Changed = true });
+
+        public Task<WgIngressSyncResult> SyncWgIngressAsync(Server server, AppSettings settings, WgIngressSyncRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new WgIngressSyncResult { Ok = true, InterfaceName = request.InterfaceName, ListenPort = request.ListenPort, PeerCount = request.Peers.Count });
+
+        public Task<RouteSyncResult> SyncRoutesAsync(Server server, AppSettings settings, string manifest, CancellationToken ct = default) =>
+            Task.FromResult(new RouteSyncResult { Ok = true });
+
+        public Task<RouteStatusResult> GetRouteStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
+            Task.FromResult(new RouteStatusResult { Ok = true });
+
+        public Task<RouteClearResult> ClearRoutesAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
+            Task.FromResult(new RouteClearResult { Ok = true, Cleared = true });
+
         public Task<PingResult> PingAsync(Server server, AppSettings settings, string targetIp, int count = 2, CancellationToken ct = default) =>
             Task.FromResult(new PingResult { Ok = true, Target = targetIp, Reachable = true, AvgRttMs = 15.2, PacketLossPct = 0 });
 

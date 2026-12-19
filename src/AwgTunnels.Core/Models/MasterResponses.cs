@@ -15,6 +15,12 @@ public sealed class ToolAvailability
 
     [JsonPropertyName("iperf3")]
     public bool Iperf3 { get; set; }
+
+    [JsonPropertyName("nft")]
+    public bool Nft { get; set; }
+
+    [JsonPropertyName("ip")]
+    public bool Ip { get; set; }
 }
 
 public sealed class ServerInfoResult
@@ -42,6 +48,12 @@ public sealed class ServerInfoResult
 
     [JsonPropertyName("wg_public_key")]
     public string? WgPublicKey { get; set; }
+
+    [JsonPropertyName("default_wan_v4")]
+    public string? DefaultWanV4 { get; set; }
+
+    [JsonPropertyName("default_wan_v6")]
+    public string? DefaultWanV6 { get; set; }
 }
 
 public sealed class SelfUpdateResult
@@ -85,6 +97,7 @@ public sealed class WgCreateRequest
     public int? ListenPort { get; init; }
     public string? Endpoint { get; init; }
     public int KeepaliveSeconds { get; init; } = 25;
+    public bool Transit { get; init; }
     public bool Force { get; init; }
 }
 
@@ -104,6 +117,145 @@ public sealed class WgCreateResult
 
     [JsonPropertyName("public_key")]
     public string? PublicKey { get; set; }
+
+    [JsonPropertyName("transit")]
+    public bool Transit { get; set; }
+}
+
+public sealed class WgSetTransitResult
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("iface")]
+    public string? InterfaceName { get; set; }
+
+    [JsonPropertyName("transit")]
+    public bool Transit { get; set; }
+
+    [JsonPropertyName("changed")]
+    public bool Changed { get; set; }
+}
+
+public sealed class WgIngressPeerSpec
+{
+    public required string PublicKey { get; init; }
+    public required string Ipv4Allowed { get; init; }
+    public required string Ipv6Allowed { get; init; }
+    public string? Endpoint { get; init; }
+    public int? KeepaliveSeconds { get; init; }
+    public string? ExtraAllowedIps { get; init; }
+}
+
+public sealed class WgIngressSyncRequest
+{
+    public required string InterfaceName { get; init; }
+    public required string GatewayIpv4Cidr { get; init; }
+    public required string GatewayIpv6Cidr { get; init; }
+    public int ListenPort { get; init; }
+    public IReadOnlyList<WgIngressPeerSpec> Peers { get; init; } = [];
+}
+
+public sealed class WgIngressSyncResult
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("iface")]
+    public string? InterfaceName { get; set; }
+
+    [JsonPropertyName("listen_port")]
+    public int ListenPort { get; set; }
+
+    [JsonPropertyName("public_key")]
+    public string? PublicKey { get; set; }
+
+    [JsonPropertyName("peer_count")]
+    public int PeerCount { get; set; }
+
+    [JsonPropertyName("reloaded_live")]
+    public bool ReloadedLive { get; set; }
+}
+
+public sealed class RouteSyncResult
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("return_count")]
+    public int ReturnCount { get; set; }
+
+    [JsonPropertyName("forward_count")]
+    public int ForwardCount { get; set; }
+
+    [JsonPropertyName("exit_count")]
+    public int ExitCount { get; set; }
+
+    [JsonPropertyName("mss")]
+    public bool Mss { get; set; }
+
+    [JsonPropertyName("warnings")]
+    public List<string> Warnings { get; set; } = [];
+}
+
+public sealed class RouteStatusResult
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("has_config")]
+    public bool HasConfig { get; set; }
+
+    [JsonPropertyName("ip_forward_v4")]
+    public bool IpForwardV4 { get; set; }
+
+    [JsonPropertyName("ip_forward_v6")]
+    public bool IpForwardV6 { get; set; }
+
+    [JsonPropertyName("nft_table_present")]
+    public bool NftTablePresent { get; set; }
+
+    [JsonPropertyName("service_enabled")]
+    public bool ServiceEnabled { get; set; }
+
+    [JsonPropertyName("rule_count_v4")]
+    public int RuleCountV4 { get; set; }
+
+    [JsonPropertyName("rule_count_v6")]
+    public int RuleCountV6 { get; set; }
+
+    [JsonPropertyName("default_wan_v4")]
+    public string? DefaultWanV4 { get; set; }
+
+    [JsonPropertyName("default_wan_v6")]
+    public string? DefaultWanV6 { get; set; }
+
+    [JsonPropertyName("warnings")]
+    public List<string> Warnings { get; set; } = [];
+}
+
+public sealed class RouteClearResult
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("cleared")]
+    public bool Cleared { get; set; }
 }
 
 public sealed class WgDeleteResult

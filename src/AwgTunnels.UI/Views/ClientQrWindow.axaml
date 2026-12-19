@@ -1,0 +1,59 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AwgTunnels.UI.ViewModels"
+        x:Class="AwgTunnels.UI.Views.ClientQrWindow"
+        x:DataType="vm:ClientQrViewModel"
+        Title="{Binding WindowTitle}"
+        Width="720"
+        Height="430"
+        MinWidth="600"
+        MinHeight="380"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+  <DockPanel Margin="16">
+    <!-- Footer -->
+    <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto,Auto,Auto" Margin="0,12,0,0">
+      <TextBlock Grid.Column="0"
+                 Text="{Binding FeedbackMessage}"
+                 IsVisible="{Binding HasFeedback}"
+                 Foreground="{DynamicResource StatusOkBrush}"
+                 FontSize="12"
+                 VerticalAlignment="Center"
+                 TextTrimming="CharacterEllipsis"
+                 Margin="0,0,8,0" />
+      <Button Grid.Column="1" Content="Копировать .conf" Margin="0,0,8,0" Command="{Binding CopyConfigCommand}" />
+      <Button Grid.Column="2" Content="Сохранить .conf…" Margin="0,0,8,0" Command="{Binding SaveConfigCommand}" />
+      <Button Grid.Column="3" Content="Закрыть" Classes="accent" Command="{Binding CloseCommand}" />
+    </Grid>
+
+    <!-- Content -->
+    <Grid ColumnDefinitions="Auto,16,*">
+      <!-- High-contrast white card ensures QR readability in both Dark and Light themes -->
+      <Border Grid.Column="0"
+              Background="White"
+              BorderBrush="{DynamicResource BorderSubtleBrush}"
+              BorderThickness="1"
+              CornerRadius="8"
+              Padding="12"
+              VerticalAlignment="Center"
+              HorizontalAlignment="Center">
+        <Image Source="{Binding QrBitmap}" Width="280" Height="280" Stretch="Uniform" />
+      </Border>
+
+      <DockPanel Grid.Column="2">
+        <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,8">
+          <TextBlock Text="{Binding HeaderText}" FontWeight="SemiBold" FontSize="13" FontFamily="Consolas,Menlo,monospace" />
+          <TextBlock Text="Отсканируйте QR-код в приложении WireGuard или сохраните .conf файл."
+                     FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <TextBox Text="{Binding ConfigText}"
+                 IsReadOnly="True"
+                 AcceptsReturn="True"
+                 TextWrapping="NoWrap"
+                 FontFamily="Consolas,Menlo,monospace"
+                 FontSize="11" />
+      </DockPanel>
+    </Grid>
+  </DockPanel>
+</Window>

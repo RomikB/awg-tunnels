@@ -1,0 +1,80 @@
+using System.Text;
+using System.Text.Json;
+using AwgTunnels.Core.Models;
+
+namespace AwgTunnels.Core.Services;
+
+public static class ClientConfigBuilder
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    public static string Build(IngressNode node, IngressClient client, Server server)
+    {
+        var host = TunnelOrchestrator.ResolveOuterHost(server, node.EndpointFamily)
+            ?? throw new InvalidOperationException(
+                $"У сервера '{server.Slug}' не задан внешний адрес ({TunnelOrchestrator.GetTransportDisplayName(node.EndpointFamily)}).");
+
+        var serverPubKey = node.Protocol == TunnelProtocol.AmneziaWg
+            ? server.AwgPublicKey
+            : server.WgPublicKey;
+
+        if (string.IsNullOrWhiteSpace(serverPubKey))
+        {
+            var protoLabel = node.Protocol == TunnelProtocol.AmneziaWg ? "AmneziaWG" : "WireGuard";
+            throw new InvalidOperationException($"У сервера '{server.Slug}' отсутствует публичный ключ {protoLabel}.");
+        }
+
+        if (string.IsNullOrWhiteSpace(client.PrivateKey))
+            throw new InvalidOperationException($"У устройства '{client.Name}' отсутствует приватный ключ.");
+
+        var sb = new StringBuilder();
+        sb.Append("[Interface]\n");
+        sb.Append("PrivateKey = ").Append(client.PrivateKey.Trim()).Append('\n');
+        sb.Append("Address = ").Append(client.Ipv4Address.Trim()).Append(", ").Append(client.Ipv6Address.Trim()).Append('\n');
+
+        var dnsList = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(node.DnsV4)) dnsList.Add(node.DnsV4.Trim());
+        if (!string.IsNullOrWhiteSpace(node.DnsV6)) dnsList.Add(node.DnsV6.Trim());
+        if (dnsList.Count > 0)
+            sb.Append("DNS = ").Append(string.Join(", ", dnsList)).Append('\n');
+
+        if (node.Mtu.HasValue && node.Mtu.Value > 0)
+            sb.Append("MTU = ").Append(node.Mtu.Value).Append('\n');
+
+        if (node.Protocol == TunnelProtocol.AmneziaWg && !string.IsNullOrWhiteSpace(node.AwgParamsJson))
+        {
+            var awg = JsonSerializer.Deserialize<AwgObfuscationParams>(node.AwgParamsJson, JsonOptions);
+            if (awg is not null)
+            {
+                sb.Append("Jc = ").Append(awg.Jc).Append('\n');
+                sb.Append("Jmin = ").Append(awg.Jmin).Append('\n');
+                sb.Append("Jmax = ").Append(awg.Jmax).Append('\n');
+                sb.Append("S1 = ").Append(awg.S1).Append('\n');
+                sb.Append("S2 = ").Append(awg.S2).Append('\n');
+                sb.Append("H1 = ").Append(awg.H1).Append('\n');
+                sb.Append("H2 = ").Append(awg.H2).Append('\n');
+                sb.Append("H3 = ").Append(awg.H3).Append('\n');
+                sb.Append("H4 = ").Append(awg.H4).Append('\n');
+                if (awg.S3.HasValue) sb.Append("S3 = ").Append(awg.S3.Value).Append('\n');
+                if (awg.S4.HasValue) sb.Append("S4 = ").Append(awg.S4.Value).Append('\n');
+                if (!string.IsNullOrWhiteSpace(awg.I1)) sb.Append("I1 = ").Append(awg.I1.Trim()).Append('\n');
+                if (!string.IsNullOrWhiteSpace(awg.I2)) sb.Append("I2 = ").Append(awg.I2.Trim()).Append('\n');
+                if (!string.IsNullOrWhiteSpace(awg.I3)) sb.Append("I3 = ").Append(awg.I3.Trim()).Append('\n');
+                if (!string.IsNullOrWhiteSpace(awg.I4)) sb.Append("I4 = ").Append(awg.I4.Trim()).Append('\n');
+                if (!string.IsNullOrWhiteSpace(awg.I5)) sb.Append("I5 = ").Append(awg.I5.Trim()).Append('\n');
+            }
+        }
+
+        sb.Append('\n');
+        sb.Append("[Peer]\n");
+        sb.Append("PublicKey = ").Append(serverPubKey.Trim()).Append('\n');
+        sb.Append("AllowedIPs = 0.0.0.0/0, ::/0\n");
+        sb.Append("Endpoint = ").Append(TunnelOrchestrator.FormatEndpoint(host, node.ListenPort)).Append('\n');
+        sb.Append("PersistentKeepalive = 25\n");
+
+        return sb.ToString();
+    }
+}

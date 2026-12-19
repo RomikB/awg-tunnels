@@ -36,6 +36,15 @@ public sealed class TopologyCanvas : Control
         AvaloniaProperty.Register<TopologyCanvas, TunnelItemViewModel?>(
             nameof(SelectedTunnel), defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
 
+    public static readonly StyledProperty<IReadOnlySet<Guid>?> IngressServerIdsProperty =
+        AvaloniaProperty.Register<TopologyCanvas, IReadOnlySet<Guid>?>(nameof(IngressServerIds));
+
+    public static readonly StyledProperty<IReadOnlySet<Guid>?> ExitServerIdsProperty =
+        AvaloniaProperty.Register<TopologyCanvas, IReadOnlySet<Guid>?>(nameof(ExitServerIds));
+
+    public static readonly StyledProperty<RouteChainHighlight?> HighlightedRouteProperty =
+        AvaloniaProperty.Register<TopologyCanvas, RouteChainHighlight?>(nameof(HighlightedRoute));
+
     public IEnumerable<ServerItemViewModel>? Servers
     {
         get => GetValue(ServersProperty);
@@ -58,6 +67,24 @@ public sealed class TopologyCanvas : Control
     {
         get => GetValue(SelectedTunnelProperty);
         set => SetValue(SelectedTunnelProperty, value);
+    }
+
+    public IReadOnlySet<Guid>? IngressServerIds
+    {
+        get => GetValue(IngressServerIdsProperty);
+        set => SetValue(IngressServerIdsProperty, value);
+    }
+
+    public IReadOnlySet<Guid>? ExitServerIds
+    {
+        get => GetValue(ExitServerIdsProperty);
+        set => SetValue(ExitServerIdsProperty, value);
+    }
+
+    public RouteChainHighlight? HighlightedRoute
+    {
+        get => GetValue(HighlightedRouteProperty);
+        set => SetValue(HighlightedRouteProperty, value);
     }
 
     public event Action<ServerItemViewModel>? ServerClicked;
@@ -83,7 +110,10 @@ public sealed class TopologyCanvas : Control
     {
         AffectsRender<TopologyCanvas>(
             SelectedServerProperty,
-            SelectedTunnelProperty);
+            SelectedTunnelProperty,
+            IngressServerIdsProperty,
+            ExitServerIdsProperty,
+            HighlightedRouteProperty);
     }
 
     public TopologyCanvas()
@@ -396,6 +426,11 @@ public sealed class TopologyCanvas : Control
 
     private void DrawEdges(DrawingContext context, List<TunnelItemViewModel> tunnels, Palette palette)
     {
+        var highlightedRoute = HighlightedRoute;
+        var highlightedHopByTunnel = highlightedRoute?.Hops
+            .GroupBy(h => h.TunnelId)
+            .ToDictionary(g => g.Key, g => g.First());
+
         // Group by unordered server pair so parallel/opposing tunnels curve symmetrically without overlapping.
         var groups = tunnels
             .Where(t => _nodePositions.ContainsKey(t.Model.ServerAId) && _nodePositions.ContainsKey(t.Model.ServerBId))
@@ -431,8 +466,18 @@ public sealed class TopologyCanvas : Control
                 var end = TrimToNodeBoundary(centerB, control);
 
                 var isSelected = SelectedTunnel?.Id == tunnel.Id;
-                var strokeColor = GetTunnelColor(tunnel.State, palette);
-                var pen = new Pen(new SolidColorBrush(strokeColor), isSelected ? 3.5 : 2.2);
+                RouteHighlightHop? highlightHop = null;
+                var isRouteHighlighted = highlightedHopByTunnel?.TryGetValue(tunnel.Id, out highlightHop) == true;
+                var isDimmed = highlightedRoute is not null && !isRouteHighlighted && !isSelected;
+
+                var strokeColor = isRouteHighlighted
+                    ? palette.RouteHighlight
+                    : GetTunnelColor(tunnel.State, palette);
+                if (isDimmed)
+                    strokeColor = Color.FromArgb(65, strokeColor.R, strokeColor.G, strokeColor.B);
+
+                var thickness = isRouteHighlighted ? 4.2 : isSelected ? 3.5 : isDimmed ? 1.5 : 2.2;
+                var pen = new Pen(new SolidColorBrush(strokeColor), thickness);
 
                 var geometry = new StreamGeometry();
                 using (var gc = geometry.Open())
@@ -445,23 +490,38 @@ public sealed class TopologyCanvas : Control
 
                 // Direction arrowheads
                 var arrowBrush = new SolidColorBrush(strokeColor);
-                var arrowSize = isSelected ? 11.0 : 9.0;
-                if (tunnel.Model.Direction is TunnelDirection.AToB or TunnelDirection.Bidirectional)
-                    DrawArrowHead(context, control, end, arrowBrush, arrowSize);
-                if (tunnel.Model.Direction is TunnelDirection.BToA or TunnelDirection.Bidirectional)
-                    DrawArrowHead(context, control, start, arrowBrush, arrowSize);
+                var arrowSize = isRouteHighlighted ? 12.5 : isSelected ? 11.0 : 9.0;
+                if (isRouteHighlighted && highlightHop is not null)
+                {
+                    var fromA = highlightHop.FromServerId == tunnel.Model.ServerAId;
+                    DrawArrowHead(context, control, fromA ? end : start, arrowBrush, arrowSize);
+                }
+                else
+                {
+                    if (tunnel.Model.Direction is TunnelDirection.AToB or TunnelDirection.Bidirectional)
+                        DrawArrowHead(context, control, end, arrowBrush, arrowSize);
+                    if (tunnel.Model.Direction is TunnelDirection.BToA or TunnelDirection.Bidirectional)
+                        DrawArrowHead(context, control, start, arrowBrush, arrowSize);
+                }
 
                 // Midpoint pill label (t = 0.5 on quadratic Bezier)
                 var labelCenter = EvalQuadratic(start, control, end, 0.5);
                 var labelText = BuildEdgeLabel(tunnel);
-                var formatted = CreateText(labelText, 10.5, palette.TextPrimary, isSelected ? FontWeight.SemiBold : FontWeight.Medium);
+                var textBrush = isDimmed
+                    ? new SolidColorBrush(Color.FromArgb(110, palette.Muted.R, palette.Muted.G, palette.Muted.B))
+                    : palette.TextPrimary;
+                var formatted = CreateText(
+                    labelText,
+                    10.5,
+                    textBrush,
+                    isRouteHighlighted || isSelected ? FontWeight.SemiBold : FontWeight.Medium);
                 var pillRect = new Rect(
                     labelCenter.X - formatted.Width / 2.0 - 7,
                     labelCenter.Y - formatted.Height / 2.0 - 3,
                     formatted.Width + 14,
                     formatted.Height + 6);
 
-                var pillBorder = isSelected
+                var pillBorder = isRouteHighlighted || isSelected
                     ? new Pen(new SolidColorBrush(strokeColor), 1.8)
                     : new Pen(palette.NodeBorder, 1.0);
                 context.DrawRectangle(palette.LabelBg, pillBorder, pillRect, 9, 9);
@@ -476,16 +536,24 @@ public sealed class TopologyCanvas : Control
 
     private void DrawNodes(DrawingContext context, List<ServerItemViewModel> servers, Palette palette)
     {
+        var ingressIds = IngressServerIds;
+        var exitIds = ExitServerIds;
+        var highlightedRoute = HighlightedRoute;
+
         foreach (var server in servers)
         {
             if (!_nodePositions.TryGetValue(server.Id, out var center)) continue;
             var rect = new Rect(center.X - HalfW, center.Y - HalfH, NodeWidth, NodeHeight);
             var isSelected = SelectedServer?.Id == server.Id;
+            var isRouteEntry = highlightedRoute?.EntryServerId == server.Id;
+            var isRouteExit = highlightedRoute?.ExitServerId == server.Id;
             var statusColor = GetServerColor(server.Status, palette);
 
             var borderPen = isSelected
                 ? new Pen(palette.SelectionBorder, 2.5)
-                : new Pen(palette.NodeBorder, 1.2);
+                : (isRouteEntry || isRouteExit)
+                    ? new Pen(new SolidColorBrush(palette.RouteHighlight), 2.5)
+                    : new Pen(palette.NodeBorder, 1.2);
 
             context.DrawRectangle(palette.NodeBg, borderPen, rect, 8, 8);
 
@@ -505,12 +573,34 @@ public sealed class TopologyCanvas : Control
             var nameText = CreateText(name, 11, palette.TextMuted, FontWeight.Normal);
             context.DrawText(nameText, new Point(rect.X + 12, rect.Y + 27));
 
-            // Primary address line
+            // Primary address line (reserve space on right if role badges are drawn)
+            var hasIn = ingressIds?.Contains(server.Id) == true || isRouteEntry;
+            var hasExit = exitIds?.Contains(server.Id) == true || isRouteExit;
             var addr = server.Model.Ipv4Address ?? server.Model.Domain ?? server.Model.Ipv6Address ?? "—";
-            if (addr.Length > 23) addr = addr[..22] + "…";
+            var maxAddrChars = (hasIn && hasExit) ? 12 : (hasIn || hasExit) ? 16 : 23;
+            if (addr.Length > maxAddrChars) addr = addr[..Math.Max(1, maxAddrChars - 1)] + "…";
             var addrText = CreateText(addr, 10, palette.TextSubtle, FontWeight.Normal);
             context.DrawText(addrText, new Point(rect.X + 12, rect.Y + 44));
+
+            // Role badges (IN / EXIT)
+            var badgeRight = rect.Right - 8;
+            if (hasExit)
+                badgeRight = DrawRoleBadge(context, badgeRight, rect.Y + 43, "EXIT", palette.RouteExitBadge) - 4;
+            if (hasIn)
+                DrawRoleBadge(context, badgeRight, rect.Y + 43, "IN", palette.RouteHighlight);
         }
+    }
+
+    private static double DrawRoleBadge(DrawingContext context, double rightX, double topY, string text, Color color)
+    {
+        var label = CreateText(text, 8.5, Brushes.White, FontWeight.Bold);
+        var w = label.Width + 8;
+        var h = label.Height + 3;
+        var x = rightX - w;
+        var badgeRect = new Rect(x, topY, w, h);
+        context.DrawRectangle(new SolidColorBrush(color), null, badgeRect, 4, 4);
+        context.DrawText(label, new Point(x + 4, topY + 1.5));
+        return x;
     }
 
     private static string BuildEdgeLabel(TunnelItemViewModel tunnel)
@@ -656,7 +746,9 @@ public sealed class TopologyCanvas : Control
         Color Warn,
         Color Error,
         Color Info,
-        Color Muted)
+        Color Muted,
+        Color RouteHighlight,
+        Color RouteExitBadge)
     {
         public static Palette For(bool isLight) => isLight
             ? new Palette(
@@ -673,7 +765,9 @@ public sealed class TopologyCanvas : Control
                 Color.Parse("#B45309"),
                 Color.Parse("#DC2626"),
                 Color.Parse("#2563EB"),
-                Color.Parse("#64748B"))
+                Color.Parse("#64748B"),
+                Color.Parse("#0284C7"),
+                Color.Parse("#7C3AED"))
             : new Palette(
                 new SolidColorBrush(Color.Parse("#0D1117")),
                 new SolidColorBrush(Color.Parse("#21262D")),
@@ -688,6 +782,8 @@ public sealed class TopologyCanvas : Control
                 Color.Parse("#FACC15"),
                 Color.Parse("#F87171"),
                 Color.Parse("#60A5FA"),
-                Color.Parse("#6E7681"));
+                Color.Parse("#6E7681"),
+                Color.Parse("#38BDF8"),
+                Color.Parse("#8B5CF6"));
     }
 }

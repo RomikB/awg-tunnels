@@ -23,6 +23,10 @@
                   Content="Обзор" Command="{Binding NavigateCommand}" CommandParameter="Dashboard" />
           <Button Classes="nav" Classes.active="{Binding IsTopologyActive}"
                   Content="Топология" Command="{Binding NavigateCommand}" CommandParameter="Topology" />
+          <Button Classes="nav" Classes.active="{Binding IsClientsActive}"
+                  Content="Клиенты" Command="{Binding NavigateCommand}" CommandParameter="Clients" />
+          <Button Classes="nav" Classes.active="{Binding IsRoutesActive}"
+                  Content="Маршруты" Command="{Binding NavigateCommand}" CommandParameter="Routes" />
           <Button Classes="nav" Classes.active="{Binding IsBenchmarksActive}"
                   Content="Бенчмарки" Command="{Binding NavigateCommand}" CommandParameter="Benchmarks" />
           <Button Classes="nav" Classes.active="{Binding IsSettingsActive}"
@@ -30,7 +34,7 @@
         </StackPanel>
 
         <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="4,0">
-          <TextBlock Text="awg-tunnels · v0.4.1" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+          <TextBlock Text="awg-tunnels · v0.5.0" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
           <TextBlock Text="{Binding DatabasePath}" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DatabasePath}" />
         </StackPanel>
       </DockPanel>
@@ -354,19 +358,31 @@
         <!-- TOPOLOGY GRAPH -->
         <Grid IsVisible="{Binding IsTopologyActive}" RowDefinitions="Auto,*" Margin="14,10">
           <Border Grid.Row="0" Classes="card" Padding="10,6" Margin="0,0,0,8">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto">
               <Button Grid.Column="0" Content="↻ Обновить статусы" FontSize="12" Padding="10,4" Margin="0,0,6,0"
                       Command="{Binding ProbeAllServersCommand}" IsEnabled="{Binding !IsBusy}" />
               <Button Grid.Column="1" Content="⊞ Автораскладка" FontSize="12" Padding="10,4" Margin="0,0,10,0"
                       Click="OnResetTopologyLayoutClick" />
-              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+              <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="0,0,10,0" VerticalAlignment="Center">
+                <TextBlock Text="Маршрут:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                <ComboBox ItemsSource="{Binding TopologyRouteHighlightOptions}"
+                          SelectedItem="{Binding SelectedTopologyRouteHighlight}"
+                          MinWidth="150" MaxWidth="220" FontSize="11">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TopologyRouteHighlightOption">
+                      <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                 <TextBlock FontSize="11"><Run Text="●" Foreground="{DynamicResource StatusOkBrush}" /><Run Text=" UP" Foreground="{DynamicResource TextMutedBrush}" /></TextBlock>
                 <TextBlock FontSize="11"><Run Text="●" Foreground="#FACC15" /><Run Text=" STALE" Foreground="{DynamicResource TextMutedBrush}" /></TextBlock>
                 <TextBlock FontSize="11"><Run Text="●" Foreground="{DynamicResource StatusErrorBrush}" /><Run Text=" DOWN" Foreground="{DynamicResource TextMutedBrush}" /></TextBlock>
                 <TextBlock FontSize="11"><Run Text="○" Foreground="{DynamicResource TextSubtleBrush}" /><Run Text=" UNKNOWN" Foreground="{DynamicResource TextMutedBrush}" /></TextBlock>
               </StackPanel>
-              <TextBlock Grid.Column="4"
-                         Text="Перетаскивайте узлы · колесо мыши = масштаб · фон = панорама"
+              <TextBlock Grid.Column="5"
+                         Text="Перетаскивайте узлы · колесо = масштаб"
                          FontSize="11"
                          Foreground="{DynamicResource TextSubtleBrush}"
                          VerticalAlignment="Center" />
@@ -379,7 +395,10 @@
                                        Servers="{Binding Servers}"
                                        Tunnels="{Binding Tunnels}"
                                        SelectedServer="{Binding SelectedServer}"
-                                       SelectedTunnel="{Binding SelectedTunnel}" />
+                                       SelectedTunnel="{Binding SelectedTunnel}"
+                                       IngressServerIds="{Binding IngressServerIds}"
+                                       ExitServerIds="{Binding ExitServerIds}"
+                                       HighlightedRoute="{Binding HighlightedTopologyRoute}" />
             </Border>
 
             <Border Grid.Column="2" Classes="card">
@@ -626,6 +645,230 @@
           </DataGrid>
         </Grid>
 
+        <!-- CLIENTS (Ingress Nodes & Client Devices) -->
+        <Grid IsVisible="{Binding IsClientsActive}" RowDefinitions="Auto,*,6,Auto,*" Margin="14,10">
+          <!-- Ingress nodes toolbar -->
+          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="2,0,0,6">
+            <TextBlock Grid.Column="0" Text="ВХОДНЫЕ УЗЛЫ (INGRESS)" FontSize="11" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" Margin="0,0,8,0" VerticalAlignment="Center">
+              <TextBlock Text="Сервер:" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+              <ComboBox ItemsSource="{Binding IngressServerFilterOptions}"
+                        SelectedItem="{Binding IngressServerFilter}"
+                        MinWidth="130" />
+            </StackPanel>
+            <Button Grid.Column="3" Content="↻ Обновить статусы" Margin="0,0,6,0"
+                    Command="{Binding RefreshIngressStatusesCommand}" IsEnabled="{Binding !IsBusy}" />
+            <Button Grid.Column="4" Content="+ Входной узел" Classes="accent"
+                    Command="{Binding AddIngressNodeCommand}" />
+          </Grid>
+
+          <!-- Ingress nodes DataGrid -->
+          <DataGrid Grid.Row="1"
+                    ItemsSource="{Binding IngressNodes}"
+                    SelectedItem="{Binding SelectedIngressNode}"
+                    AutoGenerateColumns="False"
+                    IsReadOnly="True"
+                    GridLinesVisibility="Horizontal"
+                    CanUserReorderColumns="True"
+                    CanUserResizeColumns="True"
+                    SelectionMode="Single"
+                    RowHeight="32">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Статус" Width="88">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:IngressNodeItemViewModel">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" Margin="8,0">
+                      <TextBlock Text="{Binding StatusSymbol}" Foreground="{Binding StatusColor}" FontSize="13" />
+                      <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusColor}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTextColumn Header="Сервер" Binding="{Binding ServerSlug}" Width="74" />
+              <DataGridTextColumn Header="Интерфейс" Binding="{Binding InterfaceName}" Width="100" />
+              <DataGridTextColumn Header="Тип" Binding="{Binding ProtocolDisplay}" Width="56" />
+              <DataGridTextColumn Header="Порт" Binding="{Binding ListenPort}" Width="70" />
+              <DataGridTextColumn Header="Endpoint" Binding="{Binding ServerEndpointDisplay}" Width="165" MinWidth="120" />
+              <DataGridTextColumn Header="Подсети (v4 · v6)" Binding="{Binding SubnetsDisplay}" Width="*" MinWidth="180" />
+              <DataGridTextColumn Header="Устройства" Binding="{Binding ClientsCountDisplay}" Width="88" />
+              <DataGridTextColumn Header="Маршрут" Binding="{Binding RouteSummary}" Width="130" MinWidth="90" />
+              <DataGridTemplateColumn Header="Действия" Width="108">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:CompileBindings="False">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0">
+                      <Button Classes="icon-action" Content="↻" ToolTip.Tip="Синхронизировать и обновить статус"
+                              Command="{Binding $parent[DataGrid].DataContext.SyncIngressNodeCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="✎" ToolTip.Tip="Редактировать"
+                              Command="{Binding $parent[DataGrid].DataContext.EditIngressNodeCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="🗑" ToolTip.Tip="Удалить"
+                              Command="{Binding $parent[DataGrid].DataContext.DeleteIngressNodeCommand}" CommandParameter="{Binding}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+
+          <GridSplitter Grid.Row="2" Height="6" ResizeDirection="Rows" Background="Transparent" />
+
+          <!-- Clients toolbar -->
+          <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto" Margin="2,2,0,6">
+            <TextBlock Grid.Column="0" Text="УСТРОЙСТВА" FontSize="11" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+            <TextBlock Grid.Column="1" Text="{Binding SelectedIngressNodeSummary}" FontSize="11"
+                       Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" FontFamily="Consolas,Menlo,monospace" />
+            <Button Grid.Column="2" Content="+ Устройство" Classes="accent"
+                    Command="{Binding AddIngressClientCommand}"
+                    IsEnabled="{Binding HasSelectedIngressNode}" />
+          </Grid>
+
+          <!-- Clients DataGrid -->
+          <DataGrid Grid.Row="4"
+                    ItemsSource="{Binding SelectedNodeClients}"
+                    AutoGenerateColumns="False"
+                    IsReadOnly="True"
+                    GridLinesVisibility="Horizontal"
+                    CanUserReorderColumns="True"
+                    CanUserResizeColumns="True"
+                    SelectionMode="Single"
+                    RowHeight="32">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Статус" Width="88">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:IngressClientItemViewModel">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" Margin="8,0">
+                      <TextBlock Text="{Binding StatusSymbol}" Foreground="{Binding StatusColor}" FontSize="13" />
+                      <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusColor}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="140" MinWidth="100" />
+              <DataGridTextColumn Header="IPv4 / IPv6" Binding="{Binding AddressesDisplay}" Width="*" MinWidth="200" />
+              <DataGridTemplateColumn Header="Handshake" Width="105" MinWidth="85">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:IngressClientItemViewModel">
+                    <TextBlock Text="{Binding HandshakeDisplay}" FontSize="11" VerticalAlignment="Center"
+                               Margin="8,0" TextTrimming="CharacterEllipsis" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="RX / TX" Width="135" MinWidth="105">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:IngressClientItemViewModel">
+                    <TextBlock Text="{Binding TrafficDisplay}" FontSize="11" VerticalAlignment="Center"
+                               Margin="8,0" TextTrimming="CharacterEllipsis" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="Endpoint" Width="150" MinWidth="100">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:IngressClientItemViewModel">
+                    <TextBlock Text="{Binding RemoteEndpointDisplay}" FontSize="11" VerticalAlignment="Center"
+                               Margin="8,0" TextTrimming="CharacterEllipsis" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="Действия" Width="196">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:CompileBindings="False">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0">
+                      <Button Classes="icon-action" Content="QR" FontWeight="SemiBold" ToolTip.Tip="Показать QR-код и сохранить .conf"
+                              Command="{Binding $parent[DataGrid].DataContext.ShowIngressClientQrCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="📋" ToolTip.Tip="Копировать .conf"
+                              Command="{Binding $parent[DataGrid].DataContext.CopyIngressClientConfigCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="{Binding ToggleIcon}" ToolTip.Tip="{Binding ToggleTooltip}"
+                              Command="{Binding $parent[DataGrid].DataContext.ToggleIngressClientCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="✎" ToolTip.Tip="Редактировать"
+                              Command="{Binding $parent[DataGrid].DataContext.EditIngressClientCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="🗑" ToolTip.Tip="Удалить"
+                              Command="{Binding $parent[DataGrid].DataContext.DeleteIngressClientCommand}" CommandParameter="{Binding}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+        </Grid>
+
+        <!-- ROUTES (L3 PBR Chains) -->
+        <Grid IsVisible="{Binding IsRoutesActive}" RowDefinitions="Auto,Auto,Auto,*" Margin="14,10">
+          <!-- Toolbar -->
+          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="2,0,0,8">
+            <TextBlock Grid.Column="0" Text="МАРШРУТЫ И ЦЕПОЧКИ (L3 PBR · ВАРИАНТ 2Б)" FontSize="11" FontWeight="SemiBold"
+                       Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Content="↻ Проверить статус" Margin="0,0,6,0"
+                    Command="{Binding CheckRouteStatusesCommand}" IsEnabled="{Binding !IsBusy}" />
+            <Button Grid.Column="3" Content="+ Маршрут" Margin="0,0,6,0"
+                    Command="{Binding AddRouteChainCommand}" />
+            <Button Grid.Column="4" Content="⚡ Применить маршруты" Classes="accent"
+                    ToolTip.Tip="Перевести задействованные туннели в transit и синхронизировать ip rule / nftables на всех серверах"
+                    Command="{Binding ApplyAllRoutesCommand}" IsEnabled="{Binding !IsBusy}" />
+          </Grid>
+
+          <!-- Pending banner -->
+          <Border Grid.Row="1" Classes="card" Background="{DynamicResource SurfaceBannerBrush}"
+                  IsVisible="{Binding HasPendingRouteChanges}" Margin="0,0,0,8" Padding="10,6">
+            <TextBlock Text="Есть неприменённые изменения маршрутов. Нажмите «Применить маршруты» для синхронизации серверов."
+                       FontSize="12" Foreground="#FACC15" TextWrapping="Wrap" />
+          </Border>
+
+          <!-- Warnings / errors banner -->
+          <Border Grid.Row="2" Classes="card" BorderBrush="{DynamicResource StatusErrorBrush}"
+                  IsVisible="{Binding HasRouteWarnings}" Margin="0,0,0,8" Padding="10,6">
+            <TextBlock Text="{Binding RouteWarningsText}" FontSize="12"
+                       Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" />
+          </Border>
+
+          <!-- Routes DataGrid -->
+          <DataGrid Grid.Row="3"
+                    ItemsSource="{Binding RouteChains}"
+                    SelectedItem="{Binding SelectedRouteChain}"
+                    AutoGenerateColumns="False"
+                    IsReadOnly="True"
+                    GridLinesVisibility="Horizontal"
+                    CanUserReorderColumns="True"
+                    CanUserResizeColumns="True"
+                    SelectionMode="Single"
+                    RowHeight="34">
+            <DataGrid.Columns>
+              <DataGridTemplateColumn Header="Статус" Width="96">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:DataType="vm:RouteChainItemViewModel">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" Margin="8,0">
+                      <TextBlock Text="{Binding StatusSymbol}" Foreground="{Binding StatusColor}" FontSize="13" />
+                      <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding StatusColor}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTextColumn Header="Название" Binding="{Binding Name}" Width="165" MinWidth="110" />
+              <DataGridTextColumn Header="Входной узел" Binding="{Binding IngressDisplay}" Width="130" MinWidth="95" />
+              <DataGridTextColumn Header="Цепочка (путь трафика)" Binding="{Binding PathDisplay}" Width="*" MinWidth="220" />
+              <DataGridTextColumn Header="Выход" Binding="{Binding ExitModeDisplay}" Width="115" MinWidth="90" />
+              <DataGridTextColumn Header="Применён" Binding="{Binding LastAppliedDisplay}" Width="125" MinWidth="95" />
+              <DataGridTemplateColumn Header="Действия" Width="148">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate x:CompileBindings="False">
+                    <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0">
+                      <Button Classes="icon-action" Content="🗺" ToolTip.Tip="Показать маршрут на графе топологии"
+                              Command="{Binding $parent[DataGrid].DataContext.HighlightRouteInTopologyCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="{Binding ToggleIcon}" ToolTip.Tip="{Binding ToggleTooltip}"
+                              Command="{Binding $parent[DataGrid].DataContext.ToggleRouteChainCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="✎" ToolTip.Tip="Редактировать"
+                              Command="{Binding $parent[DataGrid].DataContext.EditRouteChainCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="🗑" ToolTip.Tip="Удалить"
+                              Command="{Binding $parent[DataGrid].DataContext.DeleteRouteChainCommand}" CommandParameter="{Binding}" />
+                    </StackPanel>
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+              </DataGridTemplateColumn>
+            </DataGrid.Columns>
+          </DataGrid>
+        </Grid>
+
         <!-- SETTINGS -->
         <ScrollViewer IsVisible="{Binding IsSettingsActive}" Margin="24">
           <StackPanel Spacing="16" MaxWidth="640" HorizontalAlignment="Left">
@@ -695,23 +938,32 @@
 
             <Border Classes="card">
               <StackPanel Spacing="10">
-                <TextBlock Text="Пулы адресов и портов (для новых туннелей)" FontWeight="SemiBold" />
-                <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                <TextBlock Text="Пулы адресов и портов (для новых туннелей и входных узлов)" FontWeight="SemiBold" />
+                <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
                   <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 суперблок (/30)" VerticalAlignment="Center" Margin="0,0,12,8" />
                   <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Ipv4PoolCidr}" Margin="0,0,0,8" />
 
-                  <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv6 ULA префикс (/126)" VerticalAlignment="Center" Margin="0,0,12,8" />
-                  <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv6PoolPrefix}" Margin="0,0,0,8" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 пул клиентов (/24)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding IngressIpv4PoolCidr}" Margin="0,0,0,8" />
 
-                  <TextBlock Grid.Row="2" Grid.Column="0" Text="UDP порты (от / до)" VerticalAlignment="Center" Margin="0,0,12,8" />
-                  <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 ULA префикс (/48)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6PoolPrefix}" Margin="0,0,0,8" />
+
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="DNS клиентов (v4 / v6)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,8,*" Margin="0,0,0,8">
+                    <TextBox Grid.Column="0" Text="{Binding DefaultClientDnsV4}" Watermark="1.1.1.1" />
+                    <TextBox Grid.Column="2" Text="{Binding DefaultClientDnsV6}" Watermark="2606:4700:4700::1111" />
+                  </Grid>
+
+                  <TextBlock Grid.Row="4" Grid.Column="0" Text="UDP порты (от / до)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
                     <NumericUpDown Value="{Binding PortRangeStart}" Minimum="1024" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
                     <TextBlock Text="—" VerticalAlignment="Center" />
                     <NumericUpDown Value="{Binding PortRangeEnd}" Minimum="1024" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
                   </StackPanel>
 
-                  <TextBlock Grid.Row="3" Grid.Column="0" Text="Тема интерфейса" VerticalAlignment="Center" Margin="0,0,12,0" />
-                  <ComboBox Grid.Row="3" Grid.Column="1" SelectedIndex="{Binding ThemeIndex}" Width="160">
+                  <TextBlock Grid.Row="5" Grid.Column="0" Text="Тема интерфейса" VerticalAlignment="Center" Margin="0,0,12,0" />
+                  <ComboBox Grid.Row="5" Grid.Column="1" SelectedIndex="{Binding ThemeIndex}" Width="160">
                     <ComboBoxItem Content="Тёмная" />
                     <ComboBoxItem Content="Светлая" />
                   </ComboBox>
@@ -724,7 +976,7 @@
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Text="Экспорт и импорт базы (JSON)" FontWeight="SemiBold" />
-                <CheckBox Content="Включать inline приватный SSH-ключ и пароль при экспорте" IsChecked="{Binding IncludeSecretsInExport}" />
+                <CheckBox Content="Включать приватные ключи (SSH и клиентские устройства) и пароль при экспорте" IsChecked="{Binding IncludeSecretsInExport}" />
                 <StackPanel Orientation="Horizontal" Spacing="10">
                   <Button Content="Экспорт JSON…" Command="{Binding ExportJsonCommand}" />
                   <Button Content="Импорт JSON…" Command="{Binding ImportJsonCommand}" />

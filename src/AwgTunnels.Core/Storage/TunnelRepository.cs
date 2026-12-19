@@ -43,13 +43,13 @@ public sealed class TunnelRepository(AppDatabase db)
                 interface_a, interface_b, subnet_index,
                 ipv4_subnet, ipv4_a, ipv4_b,
                 ipv6_subnet, ipv6_a, ipv6_b,
-                listen_port, comment, created_utc
+                listen_port, is_transit, comment, created_utc
             ) VALUES (
                 $id, $server_a_id, $server_b_id, $protocol, $transport_family, $direction,
                 $interface_a, $interface_b, $subnet_index,
                 $ipv4_subnet, $ipv4_a, $ipv4_b,
                 $ipv6_subnet, $ipv6_a, $ipv6_b,
-                $listen_port, $comment, $created_utc
+                $listen_port, $is_transit, $comment, $created_utc
             )
             ON CONFLICT(id) DO UPDATE SET
                 server_a_id = excluded.server_a_id,
@@ -67,6 +67,7 @@ public sealed class TunnelRepository(AppDatabase db)
                 ipv6_a = excluded.ipv6_a,
                 ipv6_b = excluded.ipv6_b,
                 listen_port = excluded.listen_port,
+                is_transit = excluded.is_transit,
                 comment = excluded.comment;
             """;
 
@@ -86,6 +87,7 @@ public sealed class TunnelRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$ipv6_a", tunnel.Ipv6A.Trim());
         cmd.Parameters.AddWithValue("$ipv6_b", tunnel.Ipv6B.Trim());
         cmd.Parameters.AddWithValue("$listen_port", tunnel.ListenPort);
+        cmd.Parameters.AddWithValue("$is_transit", tunnel.IsTransit ? 1 : 0);
         cmd.Parameters.AddWithValue("$comment", string.IsNullOrWhiteSpace(tunnel.Comment) ? DBNull.Value : tunnel.Comment.Trim());
         cmd.Parameters.AddWithValue("$created_utc", tunnel.CreatedUtc.ToString("O"));
 
@@ -98,6 +100,16 @@ public sealed class TunnelRepository(AppDatabase db)
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "DELETE FROM tunnels WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", id.ToString());
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task UpdateTransitAsync(Guid id, bool isTransit, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE tunnels SET is_transit = $is_transit WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id.ToString());
+        cmd.Parameters.AddWithValue("$is_transit", isTransit ? 1 : 0);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -158,6 +170,7 @@ public sealed class TunnelRepository(AppDatabase db)
         Ipv6A = r.GetString(r.GetOrdinal("ipv6_a")),
         Ipv6B = r.GetString(r.GetOrdinal("ipv6_b")),
         ListenPort = r.GetInt32(r.GetOrdinal("listen_port")),
+        IsTransit = r.GetInt32(r.GetOrdinal("is_transit")) != 0,
         Comment = r.IsDBNull(r.GetOrdinal("comment")) ? null : r.GetString(r.GetOrdinal("comment")),
         CreatedUtc = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_utc")))
     };

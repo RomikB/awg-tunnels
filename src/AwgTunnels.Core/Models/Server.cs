@@ -19,6 +19,7 @@ public sealed class Server
     public bool HasWgQuick { get; set; }
     public bool HasAwg { get; set; }
     public bool HasIperf3 { get; set; }
+    public bool HasNft { get; set; }
     public string? Notes { get; set; }
     public DateTimeOffset? LastCheckedUtc { get; set; }
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
@@ -57,6 +58,7 @@ public sealed class Server
         HasWgQuick = HasWgQuick,
         HasAwg = HasAwg,
         HasIperf3 = HasIperf3,
+        HasNft = HasNft,
         Notes = Notes,
         LastCheckedUtc = LastCheckedUtc,
         CreatedUtc = CreatedUtc

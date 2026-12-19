@@ -24,10 +24,14 @@ public partial class App : Application
             var serverRepo = new ServerRepository(db);
             var settingsRepo = new SettingsRepository(db);
             var tunnelRepo = new TunnelRepository(db);
+            var ingressRepo = new IngressRepository(db);
+            var routeChainRepo = new RouteChainRepository(db);
             var benchmarkRepo = new BenchmarkRepository(db);
-            var transferService = new WorkspaceTransferService(serverRepo, settingsRepo, tunnelRepo);
+            var transferService = new WorkspaceTransferService(serverRepo, settingsRepo, tunnelRepo, ingressRepo, routeChainRepo);
             var sshClient = new SshMasterClient();
             var tunnelOrchestrator = new TunnelOrchestrator(sshClient, serverRepo, tunnelRepo);
+            var ingressOrchestrator = new IngressOrchestrator(sshClient, serverRepo, ingressRepo);
+            var routingOrchestrator = new RoutingOrchestrator(sshClient, serverRepo, tunnelRepo, ingressRepo, routeChainRepo);
             var benchmarkOrchestrator = new BenchmarkOrchestrator(sshClient, benchmarkRepo);
 
             var vm = new MainWindowViewModel(
@@ -35,10 +39,14 @@ public partial class App : Application
                 serverRepo,
                 settingsRepo,
                 tunnelRepo,
+                ingressRepo,
+                routeChainRepo,
                 benchmarkRepo,
                 transferService,
                 sshClient,
                 tunnelOrchestrator,
+                ingressOrchestrator,
+                routingOrchestrator,
                 benchmarkOrchestrator,
                 ApplyTheme);
 

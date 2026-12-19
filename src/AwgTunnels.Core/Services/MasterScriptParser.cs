@@ -22,11 +22,26 @@ public static class MasterScriptParser
     public static WgCreateResult ParseWgCreate(string output) =>
         Deserialize<WgCreateResult>(output, "wg create");
 
+    public static WgSetTransitResult ParseWgSetTransit(string output) =>
+        Deserialize<WgSetTransitResult>(output, "wg set-transit");
+
+    public static WgIngressSyncResult ParseWgIngressSync(string output) =>
+        Deserialize<WgIngressSyncResult>(output, "wg ingress-sync");
+
     public static WgDeleteResult ParseWgDelete(string output) =>
         Deserialize<WgDeleteResult>(output, "wg delete");
 
     public static WgStatusResult ParseWgStatus(string output) =>
         Deserialize<WgStatusResult>(output, "wg status");
+
+    public static RouteSyncResult ParseRouteSync(string output) =>
+        Deserialize<RouteSyncResult>(output, "route sync");
+
+    public static RouteStatusResult ParseRouteStatus(string output) =>
+        Deserialize<RouteStatusResult>(output, "route status");
+
+    public static RouteClearResult ParseRouteClear(string output) =>
+        Deserialize<RouteClearResult>(output, "route clear");
 
     public static PingResult ParsePing(string output) =>
         Deserialize<PingResult>(output, "ping");

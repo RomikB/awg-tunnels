@@ -84,6 +84,8 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
             args.Append(" --endpoint ").Append(ShellQuote(request.Endpoint.Trim()));
 
         args.Append(" --keepalive ").Append(request.KeepaliveSeconds);
+        if (request.Transit)
+            args.Append(" --transit");
         if (request.Force)
             args.Append(" --force");
         args.Append(" --json");
@@ -94,6 +96,60 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         var result = MasterScriptParser.ParseWgCreate(stdout);
         if (!result.Ok)
             throw new InvalidOperationException(result.Error ?? $"wg create failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<WgSetTransitResult> SetWgTransitAsync(
+        Server server,
+        AppSettings settings,
+        string interfaceName,
+        bool enabled,
+        string? peerIpv4Allowed = null,
+        string? peerIpv6Allowed = null,
+        CancellationToken ct = default)
+    {
+        var args = new StringBuilder("wg set-transit");
+        args.Append(" --iface ").Append(ShellQuote(interfaceName));
+        args.Append(" --enabled ").Append(enabled ? "true" : "false");
+        if (!string.IsNullOrWhiteSpace(peerIpv4Allowed))
+            args.Append(" --peer-ipv4 ").Append(ShellQuote(peerIpv4Allowed.Trim()));
+        if (!string.IsNullOrWhiteSpace(peerIpv6Allowed))
+            args.Append(" --peer-ipv6 ").Append(ShellQuote(peerIpv6Allowed.Trim()));
+        args.Append(" --json");
+
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args.ToString(), ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgSetTransit(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"wg set-transit failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<WgIngressSyncResult> SyncWgIngressAsync(
+        Server server,
+        AppSettings settings,
+        WgIngressSyncRequest request,
+        CancellationToken ct = default)
+    {
+        var peersText = BuildIngressPeersPayload(request.Peers);
+        var peersB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(peersText));
+
+        var args = new StringBuilder("wg ingress-sync");
+        args.Append(" --iface ").Append(ShellQuote(request.InterfaceName));
+        args.Append(" --ipv4 ").Append(ShellQuote(request.GatewayIpv4Cidr));
+        args.Append(" --ipv6 ").Append(ShellQuote(request.GatewayIpv6Cidr));
+        args.Append(" --listen-port ").Append(request.ListenPort);
+        if (!string.IsNullOrEmpty(peersB64))
+            args.Append(" --peers-b64 ").Append(ShellQuote(peersB64));
+        args.Append(" --json");
+
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args.ToString(), ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgIngressSync(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"wg ingress-sync failed (exit {exitCode}).");
         return result;
     }
 
@@ -122,6 +178,76 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         if (!result.Ok)
             throw new InvalidOperationException(result.Error ?? $"wg status failed (exit {exitCode}).");
         return result;
+    }
+
+    public async Task<RouteSyncResult> SyncRoutesAsync(
+        Server server,
+        AppSettings settings,
+        string manifest,
+        CancellationToken ct = default)
+    {
+        var manifestB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(manifest ?? string.Empty));
+        var args = $"route sync --manifest-b64 {ShellQuote(manifestB64)} --json";
+
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args, ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseRouteSync(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"route sync failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<RouteStatusResult> GetRouteStatusAsync(
+        Server server,
+        AppSettings settings,
+        CancellationToken ct = default)
+    {
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, "route status --json", ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseRouteStatus(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"route status failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<RouteClearResult> ClearRoutesAsync(
+        Server server,
+        AppSettings settings,
+        CancellationToken ct = default)
+    {
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, "route clear --json", ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseRouteClear(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"route clear failed (exit {exitCode}).");
+        return result;
+    }
+
+    private static string BuildIngressPeersPayload(IReadOnlyList<WgIngressPeerSpec> peers)
+    {
+        if (peers.Count == 0)
+            return string.Empty;
+
+        var sb = new StringBuilder();
+        foreach (var peer in peers)
+        {
+            sb.Append(peer.PublicKey.Trim())
+              .Append(' ').Append(peer.Ipv4Allowed.Trim())
+              .Append(' ').Append(peer.Ipv6Allowed.Trim());
+
+            if (!string.IsNullOrWhiteSpace(peer.Endpoint))
+                sb.Append(" endpoint=").Append(peer.Endpoint.Trim());
+            if (peer.KeepaliveSeconds.HasValue && peer.KeepaliveSeconds.Value > 0)
+                sb.Append(" keepalive=").Append(peer.KeepaliveSeconds.Value);
+            if (!string.IsNullOrWhiteSpace(peer.ExtraAllowedIps))
+                sb.Append(" extra_allowed=").Append(peer.ExtraAllowedIps.Trim().Replace(" ", ""));
+
+            sb.Append('\n');
+        }
+        return sb.ToString();
     }
 
     public async Task<PingResult> PingAsync(

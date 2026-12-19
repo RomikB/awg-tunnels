@@ -1,0 +1,116 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AwgTunnels.UI.ViewModels"
+        x:Class="AwgTunnels.UI.Views.RouteChainEditorWindow"
+        x:DataType="vm:RouteChainEditorViewModel"
+        Title="{Binding WindowTitle}"
+        Width="640"
+        Height="580"
+        MinWidth="540"
+        MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+  <DockPanel Margin="16">
+    <!-- Footer -->
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+      <Border Classes="card" IsVisible="{Binding HasValidationMessage}" BorderBrush="{DynamicResource StatusErrorBrush}">
+        <TextBlock Text="{Binding ValidationMessage}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" FontSize="12" />
+      </Border>
+      <Grid ColumnDefinitions="*,Auto,Auto">
+        <TextBlock Grid.Column="0"
+                   Text="0 хопов = прямой выход с входного сервера. При применении задействованные туннели автоматически переводятся в transit-режим."
+                   FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap" />
+        <Button Grid.Column="1" Content="Отмена" Margin="0,0,8,0" Command="{Binding CancelCommand}" />
+        <Button Grid.Column="2" Content="{Binding SaveButtonText}" Classes="accent" Command="{Binding SaveCommand}" IsEnabled="{Binding !IsSaving}" />
+      </Grid>
+    </StackPanel>
+
+    <!-- Form -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="12" Margin="0,0,8,0">
+        <TextBlock Text="Параметры маршрута (L3 PBR · Вариант 2Б)" FontWeight="SemiBold" FontSize="14" />
+
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="Входной узел *" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="0" Grid.Column="1"
+                    ItemsSource="{Binding AvailableIngressNodes}"
+                    SelectedItem="{Binding SelectedIngressNode}"
+                    IsEnabled="{Binding CanSelectIngress}"
+                    HorizontalAlignment="Stretch"
+                    Margin="0,0,0,8">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:IngressNodeOption">
+                <TextBlock Text="{Binding Display}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="Название *" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Name}" Watermark="Например: S1 → S2 → S3 (EU Exit)" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="IPv6 выход" VerticalAlignment="Center" Margin="0,0,10,6" />
+          <CheckBox Grid.Row="3" Grid.Column="1" Content="Включить выход в интернет по IPv6 (NAT66)" IsChecked="{Binding ExitIpv6Enabled}" Margin="0,0,0,6" />
+
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <CheckBox Grid.Row="4" Grid.Column="1" Content="Маршрут включён (участвует при применении)" IsChecked="{Binding IsEnabled}" />
+        </Grid>
+
+        <Separator Margin="0,4" />
+        <TextBlock Text="Цепочка межсерверных туннелей (хопы)" FontWeight="SemiBold" FontSize="14" />
+
+        <Border Classes="card" Background="{DynamicResource SurfaceBannerBrush}">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Превью пути трафика:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+            <TextBlock Text="{Binding PathPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+
+        <Grid ColumnDefinitions="*,Auto">
+          <ComboBox Grid.Column="0"
+                    ItemsSource="{Binding AvailableNextHops}"
+                    SelectedItem="{Binding SelectedNextHop}"
+                    IsEnabled="{Binding HasAvailableNextHops}"
+                    PlaceholderText="Нет доступных исходящих туннелей от текущего узла"
+                    HorizontalAlignment="Stretch"
+                    Margin="0,0,8,0">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:NextHopOption">
+                <TextBlock Text="{Binding Display}" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+          <Button Grid.Column="1" Content="+ Добавить хоп" Command="{Binding AddHopCommand}" IsEnabled="{Binding CanAddHop}" />
+        </Grid>
+
+        <Border Classes="card" Padding="8">
+          <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="*,Auto,Auto">
+              <TextBlock Grid.Column="0" Text="Добавленные хопы:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Content="Убрать последний" FontSize="11" Padding="8,3" Margin="0,0,6,0"
+                      Command="{Binding RemoveLastHopCommand}" IsEnabled="{Binding HasAddedHops}" />
+              <Button Grid.Column="2" Content="Очистить" FontSize="11" Padding="8,3"
+                      Command="{Binding ClearHopsCommand}" IsEnabled="{Binding HasAddedHops}" />
+            </Grid>
+
+            <TextBlock Text="Хопов нет — трафик пойдёт в интернет напрямую с входного сервера."
+                       FontSize="11" Foreground="{DynamicResource TextSubtleBrush}"
+                       IsVisible="{Binding !HasAddedHops}" />
+
+            <ItemsControl ItemsSource="{Binding AddedHops}" IsVisible="{Binding HasAddedHops}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:RouteHopDisplayItem">
+                  <Border Background="{DynamicResource SurfaceKpiBrush}" CornerRadius="4" Padding="8,4" Margin="0,2">
+                    <TextBlock Text="{Binding Display}" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

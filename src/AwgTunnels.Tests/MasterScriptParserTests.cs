@@ -123,4 +123,44 @@ public sealed class MasterScriptParserTests
         Assert.Null(fail.AvgRttMs);
         Assert.Equal(100, fail.PacketLossPct);
     }
+
+    [Fact]
+    public void ParseV050Responses_ParsesAllNewFields()
+    {
+        var info = MasterScriptParser.ParseInfo(
+            """{"ok":true,"version":"0.5.0","hostname":"s1","os":"Ubuntu 24.04","kernel":"6.8","tools":{"wg":true,"wg_quick":true,"awg":false,"iperf3":true,"nft":true,"ip":true},"wg_public_key":"k=","default_wan_v4":"eth0","default_wan_v6":"eth0"}""");
+        Assert.True(info.Ok);
+        Assert.True(info.Tools!.Nft);
+        Assert.True(info.Tools.Ip);
+        Assert.Equal("eth0", info.DefaultWanV4);
+        Assert.Equal("eth0", info.DefaultWanV6);
+
+        var transit = MasterScriptParser.ParseWgSetTransit(
+            """{"ok":true,"iface":"wg-nl1-4o1","transit":true,"changed":true}""");
+        Assert.True(transit.Ok);
+        Assert.True(transit.Transit);
+        Assert.True(transit.Changed);
+
+        var ingress = MasterScriptParser.ParseWgIngressSync(
+            """{"ok":true,"iface":"wg-in-1","listen_port":51850,"public_key":"srvPub=","peer_count":3,"reloaded_live":true}""");
+        Assert.True(ingress.Ok);
+        Assert.Equal(3, ingress.PeerCount);
+        Assert.True(ingress.ReloadedLive);
+
+        var routeSync = MasterScriptParser.ParseRouteSync(
+            """{"ok":true,"return_count":4,"forward_count":2,"exit_count":2,"mss":true,"warnings":["UFW warning"]}""");
+        Assert.True(routeSync.Ok);
+        Assert.Equal(4, routeSync.ReturnCount);
+        Assert.True(routeSync.Mss);
+        Assert.Single(routeSync.Warnings);
+
+        var routeStatus = MasterScriptParser.ParseRouteStatus(
+            """{"ok":true,"has_config":true,"ip_forward_v4":true,"ip_forward_v6":true,"nft_table_present":true,"service_enabled":true,"rule_count_v4":2,"rule_count_v6":2,"default_wan_v4":"eth0","default_wan_v6":null,"warnings":[]}""");
+        Assert.True(routeStatus.HasConfig);
+        Assert.True(routeStatus.NftTablePresent);
+        Assert.Null(routeStatus.DefaultWanV6);
+
+        var routeClear = MasterScriptParser.ParseRouteClear("""{"ok":true,"cleared":true}""");
+        Assert.True(routeClear.Cleared);
+    }
 }

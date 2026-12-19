@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_VERSION="0.4.1"
+readonly SCRIPT_VERSION="0.5.0"
 readonly SELF_PATH="/usr/local/sbin/awg-master"
 readonly DEFAULT_REPO="RomikB/awg-tunnels"
 readonly DEFAULT_REF="main"
 readonly WG_DIR="/etc/wireguard"
 readonly WG_PRIV_KEY="${WG_DIR}/server.key"
 readonly WG_PUB_KEY="${WG_DIR}/server.pub"
+readonly STATE_DIR="/etc/awg-tunnels"
+readonly ROUTING_CONF="${STATE_DIR}/routing.conf"
+readonly SYSCTL_CONF="/etc/sysctl.d/99-awg-tunnels.conf"
+readonly ROUTING_SERVICE="/etc/systemd/system/awg-routing.service"
+readonly NFT_TABLE="awg_tunnels"
+readonly RETURN_TABLE=190
+readonly RETURN_PRIO=10050
+readonly FORWARD_PRIO_MIN=10100
+readonly FORWARD_PRIO_MAX=10999
+readonly FORWARD_TABLE_MIN=200
+readonly FORWARD_TABLE_MAX=299
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "Error: awg-master must be run as root (via sudo)." >&2
@@ -27,9 +38,19 @@ Commands:
                          Download, validate (bash -n), and replace /usr/local/sbin/awg-master
   wg key-ensure [--json] Ensure server WireGuard keypair exists and return public key
   wg create [options]    Create /etc/wireguard/<iface>.conf, bring up & enable wg-quick@<iface>
+                         Supports --transit (Table = off, AllowedIPs = 0.0.0.0/0, ::/0)
+  wg set-transit --iface <name> --enabled true|false [--peer-ipv4 <cidr>] [--peer-ipv6 <cidr>] [--json]
+                         Toggle transit mode on an existing WireGuard interface
+  wg ingress-sync --iface <name> --ipv4 <gw/24> --ipv6 <gw/64> --listen-port <port> [--peers-b64 <b64>|--peers-stdin] [--json]
+                         Create or live-sync (wg syncconf) an ingress WireGuard hub interface
   wg delete --iface <name> [--json]
                          Bring down, disable, and delete WireGuard interface config
   wg status [--json]     Return live status of all WireGuard interfaces (no private keys)
+  route sync [--manifest-b64 <b64>] [--json]
+                         Apply declarative L3 PBR/NAT routing manifest and persist via systemd
+  route apply [--json]   Re-apply persisted /etc/awg-tunnels/routing.conf (soft mode for boot)
+  route status [--json]  Show routing state, ip_forward, nftables table, and UFW/IPv6 warnings
+  route clear [--json]   Remove awg-tunnels ip rules, tables, nftables table, and systemd unit
   iperf3-server --bind <ip> [--port <port>] [--timeout <sec>] [--json]
                          Start detached one-shot iperf3 server bound to tunnel IP
   iperf3-client --target <ip> [--bind <ip>] [--port <port>] [options]
@@ -75,6 +96,94 @@ validate_iface() {
 
 is_uint() {
     [[ "$1" =~ ^[0-9]+$ ]]
+}
+
+validate_pubkey() {
+    [[ "$1" =~ ^[A-Za-z0-9+/]{42,44}={0,2}$ ]]
+}
+
+is_ipv6_cidr() {
+    [[ "$1" == *:*/* ]]
+}
+
+validate_cidr_v4() {
+    local cidr="$1"
+    [[ "$cidr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]] || return 1
+    local ip="${cidr%/*}"
+    local o1 o2 o3 o4
+    IFS='.' read -r o1 o2 o3 o4 <<< "$ip"
+    [ "$o1" -le 255 ] && [ "$o2" -le 255 ] && [ "$o3" -le 255 ] && [ "$o4" -le 255 ]
+}
+
+validate_cidr_v6() {
+    local cidr="$1"
+    [[ "$cidr" =~ ^[0-9a-fA-F:]+/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8])$ ]] || return 1
+    [[ "$cidr" == *:*/* ]]
+}
+
+validate_cidr() {
+    local cidr="$1"
+    if [[ "$cidr" == *:* ]]; then
+        validate_cidr_v6 "$cidr"
+    else
+        validate_cidr_v4 "$cidr"
+    fi
+}
+
+validate_endpoint() {
+    local ep="$1"
+    [[ "$ep" =~ ^(\[[0-9a-fA-F:]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}$ ]]
+}
+
+detect_default_wan_v4() {
+    if ! command -v ip >/dev/null 2>&1; then
+        return 0
+    fi
+    ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true
+}
+
+detect_default_wan_v6() {
+    if ! command -v ip >/dev/null 2>&1; then
+        return 0
+    fi
+    ip -6 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true
+}
+
+is_ufw_forward_drop() {
+    command -v ufw >/dev/null 2>&1 || return 1
+    [ -r /etc/default/ufw ] || return 1
+    local status_out=""
+    status_out="$(ufw status 2>/dev/null || true)"
+    if ! printf '%s\n' "$status_out" | grep -q '^Status: active'; then
+        return 1
+    fi
+    local policy=""
+    policy="$(sed -n 's/^DEFAULT_FORWARD_POLICY="\?\([A-Za-z]*\)"\?.*/\1/p' /etc/default/ufw | head -n 1 || true)"
+    [ -n "$policy" ] && [ "$policy" != "ACCEPT" ]
+}
+
+json_string_array() {
+    local out="["
+    local first=1
+    local item
+    for item in "$@"; do
+        if [ "$first" -eq 0 ]; then
+            out+=","
+        fi
+        first=0
+        out+="\"$(json_escape "$item")\""
+    done
+    out+="]"
+    printf '%s' "$out"
+}
+
+json_nullable_string() {
+    local val="${1:-}"
+    if [ -n "$val" ]; then
+        printf '"%s"' "$(json_escape "$val")"
+    else
+        printf 'null'
+    fi
 }
 
 get_os_name() {
@@ -130,7 +239,7 @@ cmd_info() {
         esac
     done
 
-    local host os_name kernel wg_ok wg_quick_ok awg_ok iperf3_ok pubkey
+    local host os_name kernel wg_ok wg_quick_ok awg_ok iperf3_ok nft_ok ip_ok pubkey wan_v4 wan_v6
     host="$(hostname)"
     os_name="$(get_os_name)"
     kernel="$(uname -r)"
@@ -138,14 +247,18 @@ cmd_info() {
     wg_quick_ok="$(has_cmd wg-quick)"
     awg_ok="$(has_cmd awg)"
     iperf3_ok="$(has_cmd iperf3)"
+    nft_ok="$(has_cmd nft)"
+    ip_ok="$(has_cmd ip)"
     pubkey="$(get_existing_wg_pubkey | tr -d '\r\n')"
+    wan_v4="$(detect_default_wan_v4 | tr -d '\r\n')"
+    wan_v6="$(detect_default_wan_v6 | tr -d '\r\n')"
 
     if [ "$json_mode" -eq 1 ]; then
-        local pubkey_json="null"
-        if [ -n "$pubkey" ]; then
-            pubkey_json="\"$(json_escape "$pubkey")\""
-        fi
-        printf '{"ok":true,"version":"%s","hostname":"%s","os":"%s","kernel":"%s","tools":{"wg":%s,"wg_quick":%s,"awg":%s,"iperf3":%s},"wg_public_key":%s}\n' \
+        local pubkey_json wan_v4_json wan_v6_json
+        pubkey_json="$(json_nullable_string "$pubkey")"
+        wan_v4_json="$(json_nullable_string "$wan_v4")"
+        wan_v6_json="$(json_nullable_string "$wan_v6")"
+        printf '{"ok":true,"version":"%s","hostname":"%s","os":"%s","kernel":"%s","tools":{"wg":%s,"wg_quick":%s,"awg":%s,"iperf3":%s,"nft":%s,"ip":%s},"wg_public_key":%s,"default_wan_v4":%s,"default_wan_v6":%s}\n' \
             "$(json_escape "$SCRIPT_VERSION")" \
             "$(json_escape "$host")" \
             "$(json_escape "$os_name")" \
@@ -154,7 +267,11 @@ cmd_info() {
             "$wg_quick_ok" \
             "$awg_ok" \
             "$iperf3_ok" \
-            "$pubkey_json"
+            "$nft_ok" \
+            "$ip_ok" \
+            "$pubkey_json" \
+            "$wan_v4_json" \
+            "$wan_v6_json"
     else
         echo "version=${SCRIPT_VERSION}"
         echo "hostname=${host}"
@@ -164,7 +281,11 @@ cmd_info() {
         echo "wg_quick=${wg_quick_ok}"
         echo "awg=${awg_ok}"
         echo "iperf3=${iperf3_ok}"
+        echo "nft=${nft_ok}"
+        echo "ip=${ip_ok}"
         echo "wg_public_key=${pubkey:-none}"
+        echo "default_wan_v4=${wan_v4:-none}"
+        echo "default_wan_v6=${wan_v6:-none}"
     fi
 }
 
@@ -275,7 +396,7 @@ cmd_wg_key_ensure() {
 
 cmd_wg_create() {
     local iface="" ipv4="" ipv6="" peer_pubkey="" peer_ipv4="" peer_ipv6=""
-    local listen_port="" endpoint="" keepalive="25" force=0 json_mode=0
+    local listen_port="" endpoint="" keepalive="25" transit=0 force=0 json_mode=0
 
     while [ "$#" -gt 0 ]; do
         case "$1" in
@@ -306,6 +427,8 @@ cmd_wg_create() {
             --keepalive)
                 [ "$#" -ge 2 ] || json_fail "$json_mode" "--keepalive requires a value"
                 keepalive="$2"; shift 2 ;;
+            --transit)
+                transit=1; shift ;;
             --force)
                 force=1; shift ;;
             --json)
@@ -322,8 +445,10 @@ cmd_wg_create() {
     [ -n "$ipv4" ] || json_fail "$json_mode" "--ipv4 is required"
     [ -n "$ipv6" ] || json_fail "$json_mode" "--ipv6 is required"
     [ -n "$peer_pubkey" ] || json_fail "$json_mode" "--peer-pubkey is required"
-    [ -n "$peer_ipv4" ] || json_fail "$json_mode" "--peer-ipv4 is required"
-    [ -n "$peer_ipv6" ] || json_fail "$json_mode" "--peer-ipv6 is required"
+    if [ "$transit" -eq 0 ]; then
+        [ -n "$peer_ipv4" ] || json_fail "$json_mode" "--peer-ipv4 is required"
+        [ -n "$peer_ipv6" ] || json_fail "$json_mode" "--peer-ipv6 is required"
+    fi
 
     if [ -n "$listen_port" ]; then
         if ! is_uint "$listen_port" || [ "$listen_port" -lt 1 ] || [ "$listen_port" -gt 65535 ]; then
@@ -352,6 +477,11 @@ cmd_wg_create() {
         wg-quick down "$iface" >/dev/null 2>&1 || true
     fi
 
+    local allowed_ips="0.0.0.0/0, ::/0"
+    if [ "$transit" -eq 0 ]; then
+        allowed_ips="${peer_ipv4}, ${peer_ipv6}"
+    fi
+
     {
         echo "[Interface]"
         echo "PrivateKey = ${priv_key}"
@@ -359,10 +489,13 @@ cmd_wg_create() {
         if [ -n "$listen_port" ]; then
             echo "ListenPort = ${listen_port}"
         fi
+        if [ "$transit" -eq 1 ]; then
+            echo "Table = off"
+        fi
         echo ""
         echo "[Peer]"
         echo "PublicKey = ${peer_pubkey}"
-        echo "AllowedIPs = ${peer_ipv4}, ${peer_ipv6}"
+        echo "AllowedIPs = ${allowed_ips}"
         if [ -n "$endpoint" ]; then
             echo "Endpoint = ${endpoint}"
         fi
@@ -385,15 +518,377 @@ cmd_wg_create() {
     actual_port="$(wg show "$iface" listen-port 2>/dev/null || echo "${listen_port:-0}")"
     is_uint "$actual_port" || actual_port=0
 
+    local transit_json=false
+    [ "$transit" -eq 1 ] && transit_json=true
+
     if [ "$json_mode" -eq 1 ]; then
-        printf '{"ok":true,"iface":"%s","listen_port":%s,"public_key":"%s"}\n' \
+        printf '{"ok":true,"iface":"%s","listen_port":%s,"public_key":"%s","transit":%s}\n' \
             "$(json_escape "$iface")" \
             "$actual_port" \
-            "$(json_escape "$ENSURED_PUBKEY")"
+            "$(json_escape "$ENSURED_PUBKEY")" \
+            "$transit_json"
     else
         echo "created=${iface}"
         echo "listen_port=${actual_port}"
         echo "public_key=${ENSURED_PUBKEY}"
+        echo "transit=${transit_json}"
+    fi
+}
+
+cmd_wg_set_transit() {
+    local iface="" enabled="" peer_ipv4="" peer_ipv6="" json_mode=0
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --iface)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--iface requires a value"
+                iface="$2"; shift 2 ;;
+            --enabled)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--enabled requires a value"
+                enabled="$2"; shift 2 ;;
+            --peer-ipv4)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--peer-ipv4 requires a value"
+                peer_ipv4="$2"; shift 2 ;;
+            --peer-ipv6)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--peer-ipv6 requires a value"
+                peer_ipv6="$2"; shift 2 ;;
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    command -v wg >/dev/null 2>&1 && command -v wg-quick >/dev/null 2>&1 \
+        || json_fail "$json_mode" "wireguard-tools (wg/wg-quick) is not installed"
+    validate_iface "$iface" || json_fail "$json_mode" "invalid interface name: '$iface'"
+    [[ "$enabled" == "true" || "$enabled" == "false" ]] \
+        || json_fail "$json_mode" "--enabled must be true or false"
+
+    local conf_path="${WG_DIR}/${iface}.conf"
+    [ -f "$conf_path" ] || json_fail "$json_mode" "interface config not found: ${conf_path}"
+
+    local target_allowed="0.0.0.0/0, ::/0"
+    if [ "$enabled" == "false" ]; then
+        validate_cidr_v4 "$peer_ipv4" || json_fail "$json_mode" "valid --peer-ipv4 is required when disabling transit mode"
+        validate_cidr_v6 "$peer_ipv6" || json_fail "$json_mode" "valid --peer-ipv6 is required when disabling transit mode"
+        target_allowed="${peer_ipv4}, ${peer_ipv6}"
+    fi
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp_dir'" RETURN
+
+    local new_conf="${tmp_dir}/new.conf"
+    local bak_conf="${tmp_dir}/bak.conf"
+    cp -p "$conf_path" "$bak_conf"
+
+    awk -v enable_transit="$enabled" -v allowed_val="$target_allowed" '
+        function flush_table() {
+            if (section == "interface" && enable_transit == "true" && !wrote_table) {
+                print "Table = off"
+                wrote_table = 1
+            }
+        }
+        function flush_allowed() {
+            if (section == "peer" && !wrote_allowed) {
+                print "AllowedIPs = " allowed_val
+                wrote_allowed = 1
+            }
+        }
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            trimmed = line
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", trimmed)
+            if (trimmed == "[Interface]") {
+                flush_table()
+                flush_allowed()
+                section = "interface"
+                wrote_table = 0
+                wrote_allowed = 0
+                print "[Interface]"
+                next
+            }
+            if (trimmed == "[Peer]") {
+                flush_table()
+                flush_allowed()
+                section = "peer"
+                wrote_allowed = 0
+                print "[Peer]"
+                next
+            }
+            if (section == "interface" && trimmed ~ /^[Tt]able[[:space:]]*=/) {
+                if (enable_transit == "true" && !wrote_table) {
+                    print "Table = off"
+                    wrote_table = 1
+                }
+                next
+            }
+            if (section == "peer" && trimmed ~ /^[Aa]llowed[Ii][Pp]s[[:space:]]*=/) {
+                if (!wrote_allowed) {
+                    print "AllowedIPs = " allowed_val
+                    wrote_allowed = 1
+                }
+                next
+            }
+            if (trimmed == "" && section == "interface") {
+                flush_table()
+            }
+            print line
+        }
+        END {
+            flush_table()
+            flush_allowed()
+        }
+    ' "$bak_conf" > "$new_conf"
+    chmod 0600 "$new_conf"
+
+    local changed=false
+    if ! cmp -s "$bak_conf" "$new_conf"; then
+        changed=true
+        wg-quick down "$iface" >/dev/null 2>&1 || true
+        install -o root -g root -m 0600 "$new_conf" "$conf_path"
+        local up_output=""
+        if ! up_output="$(wg-quick up "$iface" 2>&1)"; then
+            install -o root -g root -m 0600 "$bak_conf" "$conf_path"
+            wg-quick up "$iface" >/dev/null 2>&1 || true
+            json_fail "$json_mode" "wg-quick up ${iface} failed after transit change (rolled back): ${up_output}"
+        fi
+    fi
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"iface":"%s","transit":%s,"changed":%s}\n' \
+            "$(json_escape "$iface")" \
+            "$enabled" \
+            "$changed"
+    else
+        echo "iface=${iface}"
+        echo "transit=${enabled}"
+        echo "changed=${changed}"
+    fi
+}
+
+get_conf_value_normalized() {
+    local conf="$1"
+    local key="$2"
+    awk -v k="$key" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            if (tolower(line) ~ "^[[:space:]]*" tolower(k) "[[:space:]]*=") {
+                sub(/^[^=]*=/, "", line)
+                gsub(/[[:space:]]+/, "", line)
+                print line
+                exit
+            }
+        }
+    ' "$conf"
+}
+
+cmd_wg_ingress_sync() {
+    local iface="" ipv4="" ipv6="" listen_port="" peers_b64="" use_stdin=0 json_mode=0
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --iface)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--iface requires a value"
+                iface="$2"; shift 2 ;;
+            --ipv4)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--ipv4 requires a value"
+                ipv4="$2"; shift 2 ;;
+            --ipv6)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--ipv6 requires a value"
+                ipv6="$2"; shift 2 ;;
+            --listen-port)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--listen-port requires a value"
+                listen_port="$2"; shift 2 ;;
+            --peers-b64)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--peers-b64 requires a value"
+                peers_b64="$2"; shift 2 ;;
+            --peers-stdin)
+                use_stdin=1; shift ;;
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    command -v wg >/dev/null 2>&1 && command -v wg-quick >/dev/null 2>&1 \
+        || json_fail "$json_mode" "wireguard-tools (wg/wg-quick) is not installed"
+    validate_iface "$iface" || json_fail "$json_mode" "invalid interface name: '$iface'"
+    validate_cidr_v4 "$ipv4" || json_fail "$json_mode" "invalid --ipv4 CIDR: '$ipv4'"
+    validate_cidr_v6 "$ipv6" || json_fail "$json_mode" "invalid --ipv6 CIDR: '$ipv6'"
+    is_uint "$listen_port" && [ "$listen_port" -le 65535 ] \
+        || json_fail "$json_mode" "invalid --listen-port: '$listen_port'"
+
+    local peers_raw=""
+    if [ -n "$peers_b64" ]; then
+        peers_raw="$(printf '%s' "$peers_b64" | base64 -d 2>/dev/null | tr -d '\r')" \
+            || json_fail "$json_mode" "invalid base64 in --peers-b64"
+    elif [ "$use_stdin" -eq 1 ]; then
+        peers_raw="$(cat | tr -d '\r')"
+    fi
+
+    ENSURED_CREATED=false
+    ENSURED_PUBKEY=""
+    ensure_wg_key_files
+
+    local priv_key
+    priv_key="$(tr -d '\r\n' < "$WG_PRIV_KEY")"
+    [ -n "$priv_key" ] || json_fail "$json_mode" "server private key is empty"
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp_dir'" RETURN
+
+    local new_conf="${tmp_dir}/${iface}.conf"
+    {
+        echo "[Interface]"
+        echo "PrivateKey = ${priv_key}"
+        echo "Address = ${ipv4}, ${ipv6}"
+        if [ "$listen_port" -gt 0 ]; then
+            echo "ListenPort = ${listen_port}"
+        fi
+    } > "$new_conf"
+
+    local peer_count=0
+    local line=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [ -z "$line" ] && continue
+        [[ "$line" == \#* ]] && continue
+
+        local -a parts=()
+        read -r -a parts <<< "$line"
+        [ "${#parts[@]}" -ge 3 ] || json_fail "$json_mode" "invalid peer line (expected: <pubkey> <ipv4/32> <ipv6/128>): ${line}"
+
+        local p_pub="${parts[0]}"
+        local p_v4="${parts[1]}"
+        local p_v6="${parts[2]}"
+        validate_pubkey "$p_pub" || json_fail "$json_mode" "invalid peer public key: '${p_pub}'"
+        validate_cidr_v4 "$p_v4" || json_fail "$json_mode" "invalid peer IPv4 CIDR: '${p_v4}'"
+        validate_cidr_v6 "$p_v6" || json_fail "$json_mode" "invalid peer IPv6 CIDR: '${p_v6}'"
+
+        local p_ep="" p_ka="" p_extra=""
+        local i
+        for ((i = 3; i < ${#parts[@]}; i++)); do
+            local tok="${parts[i]}"
+            case "$tok" in
+                endpoint=*)
+                    p_ep="${tok#endpoint=}"
+                    validate_endpoint "$p_ep" || json_fail "$json_mode" "invalid peer endpoint: '${p_ep}'"
+                    ;;
+                keepalive=*)
+                    p_ka="${tok#keepalive=}"
+                    is_uint "$p_ka" || json_fail "$json_mode" "invalid peer keepalive: '${p_ka}'"
+                    ;;
+                extra_allowed=*)
+                    p_extra="${tok#extra_allowed=}"
+                    local -a extra_arr=()
+                    IFS=',' read -r -a extra_arr <<< "$p_extra"
+                    local ec
+                    for ec in "${extra_arr[@]}"; do
+                        [ -z "$ec" ] && continue
+                        validate_cidr "$ec" || json_fail "$json_mode" "invalid extra_allowed CIDR: '${ec}'"
+                    done
+                    ;;
+                *)
+                    json_fail "$json_mode" "unknown peer option: '${tok}'"
+                    ;;
+            esac
+        done
+
+        local p_allowed="${p_v4}, ${p_v6}"
+        if [ -n "$p_extra" ]; then
+            p_allowed="${p_allowed}, ${p_extra//,/, }"
+        fi
+
+        {
+            echo ""
+            echo "[Peer]"
+            echo "PublicKey = ${p_pub}"
+            echo "AllowedIPs = ${p_allowed}"
+            if [ -n "$p_ep" ]; then
+                echo "Endpoint = ${p_ep}"
+            fi
+            if [ -n "$p_ka" ] && [ "$p_ka" -gt 0 ]; then
+                echo "PersistentKeepalive = ${p_ka}"
+            fi
+        } >> "$new_conf"
+        peer_count=$((peer_count + 1))
+    done <<< "$peers_raw"
+    chmod 0600 "$new_conf"
+
+    local conf_path="${WG_DIR}/${iface}.conf"
+    local desired_addr="${ipv4}, ${ipv6}"
+    desired_addr="${desired_addr//[[:space:]]/}"
+    local desired_port=""
+    [ "$listen_port" -gt 0 ] && desired_port="$listen_port"
+
+    local iface_up=0
+    if command -v ip >/dev/null 2>&1 && ip link show dev "$iface" >/dev/null 2>&1; then
+        iface_up=1
+    fi
+
+    local can_live_reload=0
+    if [ "$iface_up" -eq 1 ] && [ -f "$conf_path" ]; then
+        local cur_addr cur_port
+        cur_addr="$(get_conf_value_normalized "$conf_path" "Address")"
+        cur_port="$(get_conf_value_normalized "$conf_path" "ListenPort")"
+        if [ "$cur_addr" == "$desired_addr" ] && [ "$cur_port" == "$desired_port" ]; then
+            can_live_reload=1
+        fi
+    fi
+
+    local reloaded_live=false
+    if [ "$can_live_reload" -eq 1 ]; then
+        local bak_conf="${tmp_dir}/bak.conf"
+        cp -p "$conf_path" "$bak_conf"
+        install -o root -g root -m 0600 "$new_conf" "$conf_path"
+
+        local strip_file="${tmp_dir}/stripped.conf"
+        local sync_err=""
+        if wg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err" && wg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+            reloaded_live=true
+        else
+            sync_err="$(cat "${tmp_dir}/strip.err" "${tmp_dir}/sync.err" 2>/dev/null | tr '\r\n' ' ' || true)"
+            install -o root -g root -m 0600 "$bak_conf" "$conf_path"
+            json_fail "$json_mode" "wg syncconf ${iface} failed: ${sync_err}"
+        fi
+    else
+        if [ -f "$conf_path" ]; then
+            wg-quick down "$iface" >/dev/null 2>&1 || true
+        fi
+        install -o root -g root -m 0600 "$new_conf" "$conf_path"
+        local up_output=""
+        if ! up_output="$(wg-quick up "$iface" 2>&1)"; then
+            json_fail "$json_mode" "wg-quick up ${iface} failed: ${up_output}"
+        fi
+        systemctl enable "wg-quick@${iface}" >/dev/null 2>&1 || true
+    fi
+
+    local actual_port=0
+    actual_port="$(wg show "$iface" listen-port 2>/dev/null || echo "${listen_port:-0}")"
+    is_uint "$actual_port" || actual_port=0
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"iface":"%s","listen_port":%s,"public_key":"%s","peer_count":%s,"reloaded_live":%s}\n' \
+            "$(json_escape "$iface")" \
+            "$actual_port" \
+            "$(json_escape "$ENSURED_PUBKEY")" \
+            "$peer_count" \
+            "$reloaded_live"
+    else
+        echo "iface=${iface}"
+        echo "listen_port=${actual_port}"
+        echo "public_key=${ENSURED_PUBKEY}"
+        echo "peer_count=${peer_count}"
+        echo "reloaded_live=${reloaded_live}"
     fi
 }
 
@@ -532,6 +1027,12 @@ cmd_wg() {
         create)
             cmd_wg_create "$@"
             ;;
+        set-transit)
+            cmd_wg_set_transit "$@"
+            ;;
+        ingress-sync)
+            cmd_wg_ingress_sync "$@"
+            ;;
         delete)
             cmd_wg_delete "$@"
             ;;
@@ -540,6 +1041,540 @@ cmd_wg() {
             ;;
         *)
             echo "Error: unknown wg subcommand '${subcmd}'" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
+route_clear_kernel_state() {
+    if command -v ip >/dev/null 2>&1; then
+        local fam prio tables_to_flush=""
+        for fam in -4 -6; do
+            local rules_out=""
+            rules_out="$(ip "$fam" rule show 2>/dev/null || true)"
+            local prios=""
+            prios="$(printf '%s\n' "$rules_out" | awk -F: '{
+                p=$1; gsub(/[^0-9]/,"",p);
+                if (p+0 == 10050 || (p+0 >= 10100 && p+0 <= 10999)) print p
+            }' | sort -nu || true)"
+            local tbls=""
+            tbls="$(printf '%s\n' "$rules_out" | awk -v rmin="$FORWARD_PRIO_MIN" -v rmax="$FORWARD_PRIO_MAX" '{
+                p=$1; gsub(/[^0-9]/,"",p);
+                if (p+0 == 10050 || (p+0 >= rmin && p+0 <= rmax)) {
+                    for (i=1; i<=NF; i++) if ($i=="lookup") print $(i+1)
+                }
+            }' | grep -E '^[0-9]+$' | sort -nu || true)"
+            if [ -n "$tbls" ]; then
+                tables_to_flush+=$'\n'"$tbls"
+            fi
+            for prio in $prios; do
+                while ip "$fam" rule del pref "$prio" >/dev/null 2>&1; do :; done
+            done
+        done
+
+        local tbl
+        tables_to_flush+=$'\n'"${RETURN_TABLE}"
+        if [ -r "$ROUTING_CONF" ]; then
+            local conf_tbls=""
+            conf_tbls="$(awk '$1=="FORWARD" && $4~/^[0-9]+$/ {print $4}' "$ROUTING_CONF" 2>/dev/null || true)"
+            [ -n "$conf_tbls" ] && tables_to_flush+=$'\n'"$conf_tbls"
+        fi
+        for tbl in $(printf '%s\n' "$tables_to_flush" | grep -E '^[0-9]+$' | sort -nu); do
+            ip -4 route flush table "$tbl" >/dev/null 2>&1 || true
+            ip -6 route flush table "$tbl" >/dev/null 2>&1 || true
+        done
+    fi
+
+    if command -v nft >/dev/null 2>&1; then
+        nft delete table inet "$NFT_TABLE" >/dev/null 2>&1 || true
+    fi
+}
+
+install_routing_service() {
+    cat > "$ROUTING_SERVICE" <<'EOF'
+[Unit]
+Description=awg-tunnels declarative L3 routing
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/awg-master route apply
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    chown root:root "$ROUTING_SERVICE"
+    chmod 0644 "$ROUTING_SERVICE"
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    systemctl enable awg-routing.service >/dev/null 2>&1 || true
+}
+
+apply_routing_manifest() {
+    local manifest="$1"
+    local strict_ifaces="$2"
+    local persist="$3"
+    local json_mode="$4"
+
+    local -a ret_cidrs=() ret_ifaces=()
+    local -a fwd_cidrs=() fwd_ifaces=() fwd_tables=() fwd_prios=()
+    local -a exit_cidrs=() exit_wans=()
+    local -a warnings=()
+    local mss_mode="on"
+
+    local line=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line//$'\r'/}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [ -z "$line" ] && continue
+        [[ "$line" == \#* ]] && continue
+
+        local -a parts=()
+        read -r -a parts <<< "$line"
+        local kind="${parts[0]}"
+        case "$kind" in
+            RETURN)
+                [ "${#parts[@]}" -eq 3 ] || json_fail "$json_mode" "invalid RETURN directive: ${line}"
+                validate_cidr "${parts[1]}" || json_fail "$json_mode" "invalid RETURN CIDR: '${parts[1]}'"
+                validate_iface "${parts[2]}" || json_fail "$json_mode" "invalid RETURN iface: '${parts[2]}'"
+                ret_cidrs+=("${parts[1]}")
+                ret_ifaces+=("${parts[2]}")
+                ;;
+            FORWARD)
+                [ "${#parts[@]}" -eq 5 ] || json_fail "$json_mode" "invalid FORWARD directive: ${line}"
+                validate_cidr "${parts[1]}" || json_fail "$json_mode" "invalid FORWARD CIDR: '${parts[1]}'"
+                validate_iface "${parts[2]}" || json_fail "$json_mode" "invalid FORWARD iface: '${parts[2]}'"
+                is_uint "${parts[3]}" && [ "${parts[3]}" -ge "$FORWARD_TABLE_MIN" ] && [ "${parts[3]}" -le "$FORWARD_TABLE_MAX" ] \
+                    || json_fail "$json_mode" "invalid FORWARD table_id (expected ${FORWARD_TABLE_MIN}-${FORWARD_TABLE_MAX}): '${parts[3]}'"
+                is_uint "${parts[4]}" && [ "${parts[4]}" -ge "$FORWARD_PRIO_MIN" ] && [ "${parts[4]}" -le "$FORWARD_PRIO_MAX" ] \
+                    || json_fail "$json_mode" "invalid FORWARD prio (expected ${FORWARD_PRIO_MIN}-${FORWARD_PRIO_MAX}): '${parts[4]}'"
+                fwd_cidrs+=("${parts[1]}")
+                fwd_ifaces+=("${parts[2]}")
+                fwd_tables+=("${parts[3]}")
+                fwd_prios+=("${parts[4]}")
+                ;;
+            EXIT)
+                [ "${#parts[@]}" -eq 3 ] || json_fail "$json_mode" "invalid EXIT directive: ${line}"
+                validate_cidr "${parts[1]}" || json_fail "$json_mode" "invalid EXIT CIDR: '${parts[1]}'"
+                if [ "${parts[2]}" != "auto" ]; then
+                    validate_iface "${parts[2]}" || json_fail "$json_mode" "invalid EXIT wan iface: '${parts[2]}'"
+                fi
+                exit_cidrs+=("${parts[1]}")
+                exit_wans+=("${parts[2]}")
+                ;;
+            MSS)
+                [ "${#parts[@]}" -eq 2 ] || json_fail "$json_mode" "invalid MSS directive: ${line}"
+                [[ "${parts[1]}" == "on" || "${parts[1]}" == "off" ]] \
+                    || json_fail "$json_mode" "invalid MSS value (expected on|off): '${parts[1]}'"
+                mss_mode="${parts[1]}"
+                ;;
+            *)
+                json_fail "$json_mode" "unknown routing directive: '${kind}'"
+                ;;
+        esac
+    done <<< "$manifest"
+
+    local total_rules=$(( ${#ret_cidrs[@]} + ${#fwd_cidrs[@]} + ${#exit_cidrs[@]} ))
+    if [ "$total_rules" -eq 0 ]; then
+        route_clear_kernel_state
+        rm -f "$ROUTING_CONF"
+        if [ -f "$ROUTING_SERVICE" ]; then
+            systemctl disable awg-routing.service >/dev/null 2>&1 || true
+        fi
+        if [ "$json_mode" -eq 1 ]; then
+            printf '{"ok":true,"return_count":0,"forward_count":0,"exit_count":0,"mss":false,"warnings":[]}\n'
+        else
+            echo "cleared=true"
+        fi
+        return 0
+    fi
+
+    command -v ip >/dev/null 2>&1 || json_fail "$json_mode" "iproute2 (ip) is not installed"
+    if [ "${#exit_cidrs[@]}" -gt 0 ] || [ "$mss_mode" == "on" ]; then
+        command -v nft >/dev/null 2>&1 || json_fail "$json_mode" "nftables (nft) is not installed"
+    fi
+
+    # Collect unique WG interfaces and unique client CIDRs
+    local -a wg_ifaces=()
+    local -a client_v4_cidrs=()
+    local -a client_v6_cidrs=()
+    local iface_item cidr_item
+
+    add_unique_str() {
+        local -n arr_ref="$1"
+        local val="$2"
+        local existing
+        for existing in "${arr_ref[@]+"${arr_ref[@]}"}"; do
+            [ "$existing" == "$val" ] && return 0
+        done
+        arr_ref+=("$val")
+    }
+
+    for iface_item in "${ret_ifaces[@]+"${ret_ifaces[@]}"}" "${fwd_ifaces[@]+"${fwd_ifaces[@]}"}"; do
+        add_unique_str wg_ifaces "$iface_item"
+    done
+    for cidr_item in "${ret_cidrs[@]+"${ret_cidrs[@]}"}" "${fwd_cidrs[@]+"${fwd_cidrs[@]}"}" "${exit_cidrs[@]+"${exit_cidrs[@]}"}"; do
+        if is_ipv6_cidr "$cidr_item"; then
+            add_unique_str client_v6_cidrs "$cidr_item"
+        else
+            add_unique_str client_v4_cidrs "$cidr_item"
+        fi
+    done
+
+    # Check interface existence
+    local idx
+    if [ "$strict_ifaces" -eq 1 ]; then
+        for iface_item in "${wg_ifaces[@]+"${wg_ifaces[@]}"}"; do
+            ip link show dev "$iface_item" >/dev/null 2>&1 \
+                || json_fail "$json_mode" "interface '${iface_item}' does not exist or is down"
+        done
+    fi
+
+    # Write sysctl config & apply immediately
+    {
+        echo "net.ipv4.ip_forward = 1"
+        echo "net.ipv6.conf.all.forwarding = 1"
+        for iface_item in "${wg_ifaces[@]+"${wg_ifaces[@]}"}"; do
+            echo "net.ipv4.conf.${iface_item}.rp_filter = 2"
+        done
+    } > "$SYSCTL_CONF"
+    chmod 0644 "$SYSCTL_CONF"
+    sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
+    sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null 2>&1 || true
+    for iface_item in "${wg_ifaces[@]+"${wg_ifaces[@]}"}"; do
+        sysctl -w "net.ipv4.conf.${iface_item}.rp_filter=2" >/dev/null 2>&1 || true
+    done
+
+    # Clear previous rules/tables owned by awg-tunnels
+    route_clear_kernel_state
+
+    # Apply RETURN rules into table 190
+    local has_ret_v4=0 has_ret_v6=0
+    local applied_ret=0
+    for ((idx = 0; idx < ${#ret_cidrs[@]}; idx++)); do
+        local rc="${ret_cidrs[idx]}"
+        local ri="${ret_ifaces[idx]}"
+        if ! ip link show dev "$ri" >/dev/null 2>&1; then
+            warnings+=("RETURN skipped: interface '${ri}' not present for ${rc}")
+            continue
+        fi
+        if is_ipv6_cidr "$rc"; then
+            ip -6 route replace "$rc" dev "$ri" table "$RETURN_TABLE" || json_fail "$json_mode" "failed to add IPv6 RETURN route ${rc} dev ${ri}"
+            has_ret_v6=1
+        else
+            ip -4 route replace "$rc" dev "$ri" table "$RETURN_TABLE" || json_fail "$json_mode" "failed to add IPv4 RETURN route ${rc} dev ${ri}"
+            has_ret_v4=1
+        fi
+        applied_ret=$((applied_ret + 1))
+    done
+    [ "$has_ret_v4" -eq 1 ] && ip -4 rule add pref "$RETURN_PRIO" lookup "$RETURN_TABLE"
+    [ "$has_ret_v6" -eq 1 ] && ip -6 rule add pref "$RETURN_PRIO" lookup "$RETURN_TABLE"
+
+    # Apply FORWARD rules
+    local applied_fwd=0
+    for ((idx = 0; idx < ${#fwd_cidrs[@]}; idx++)); do
+        local fc="${fwd_cidrs[idx]}"
+        local fi="${fwd_ifaces[idx]}"
+        local ft="${fwd_tables[idx]}"
+        local fp="${fwd_prios[idx]}"
+        if ! ip link show dev "$fi" >/dev/null 2>&1; then
+            warnings+=("FORWARD skipped: interface '${fi}' not present for ${fc}")
+            continue
+        fi
+        if is_ipv6_cidr "$fc"; then
+            ip -6 route replace default dev "$fi" table "$ft" || json_fail "$json_mode" "failed to add IPv6 FORWARD route default dev ${fi} table ${ft}"
+            ip -6 rule add pref "$fp" from "$fc" lookup "$ft" || json_fail "$json_mode" "failed to add IPv6 rule pref ${fp} from ${fc}"
+        else
+            ip -4 route replace default dev "$fi" table "$ft" || json_fail "$json_mode" "failed to add IPv4 FORWARD route default dev ${fi} table ${ft}"
+            ip -4 rule add pref "$fp" from "$fc" lookup "$ft" || json_fail "$json_mode" "failed to add IPv4 rule pref ${fp} from ${fc}"
+        fi
+        applied_fwd=$((applied_fwd + 1))
+    done
+
+    # Prepare nftables rules atomically
+    local wan_v4="" wan_v6=""
+    wan_v4="$(detect_default_wan_v4 | tr -d '\r\n')"
+    wan_v6="$(detect_default_wan_v6 | tr -d '\r\n')"
+
+    local -a nft_nat_lines=()
+    local applied_exit=0
+    for ((idx = 0; idx < ${#exit_cidrs[@]}; idx++)); do
+        local ec="${exit_cidrs[idx]}"
+        local ew="${exit_wans[idx]}"
+        if is_ipv6_cidr "$ec"; then
+            local target_w6="$ew"
+            [ "$target_w6" == "auto" ] && target_w6="$wan_v6"
+            if [ -z "$target_w6" ]; then
+                warnings+=("IPv6 default route not found for EXIT ${ec} (NAT66 skipped)")
+                continue
+            fi
+            nft_nat_lines+=("        ip6 saddr ${ec} oifname \"${target_w6}\" masquerade")
+            applied_exit=$((applied_exit + 1))
+        else
+            local target_w4="$ew"
+            [ "$target_w4" == "auto" ] && target_w4="$wan_v4"
+            if [ -z "$target_w4" ]; then
+                warnings+=("IPv4 default route not found for EXIT ${ec} (masquerade skipped)")
+                continue
+            fi
+            nft_nat_lines+=("        ip saddr ${ec} oifname \"${target_w4}\" masquerade")
+            applied_exit=$((applied_exit + 1))
+        fi
+    done
+
+    if command -v nft >/dev/null 2>&1; then
+        local nft_script=""
+        nft_script+="table inet ${NFT_TABLE}"$'\n'
+        nft_script+="delete table inet ${NFT_TABLE}"$'\n'
+        nft_script+="table inet ${NFT_TABLE} {"$'\n'
+        nft_script+="    chain forward {"$'\n'
+        nft_script+="        type filter hook forward priority -10; policy accept;"$'\n'
+        if [ "$mss_mode" == "on" ]; then
+            for iface_item in "${wg_ifaces[@]+"${wg_ifaces[@]}"}"; do
+                nft_script+="        iifname \"${iface_item}\" tcp flags syn / syn,rst tcp option maxseg size set rt mtu"$'\n'
+                nft_script+="        oifname \"${iface_item}\" tcp flags syn / syn,rst tcp option maxseg size set rt mtu"$'\n'
+            done
+        fi
+        # Cross-subnet isolation between distinct client subnets
+        local a b
+        if [ "${#client_v4_cidrs[@]}" -ge 2 ]; then
+            for ((a = 0; a < ${#client_v4_cidrs[@]}; a++)); do
+                for ((b = 0; b < ${#client_v4_cidrs[@]}; b++)); do
+                    [ "$a" -eq "$b" ] && continue
+                    nft_script+="        ip saddr ${client_v4_cidrs[a]} ip daddr ${client_v4_cidrs[b]} drop"$'\n'
+                done
+            done
+        fi
+        if [ "${#client_v6_cidrs[@]}" -ge 2 ]; then
+            for ((a = 0; a < ${#client_v6_cidrs[@]}; a++)); do
+                for ((b = 0; b < ${#client_v6_cidrs[@]}; b++)); do
+                    [ "$a" -eq "$b" ] && continue
+                    nft_script+="        ip6 saddr ${client_v6_cidrs[a]} ip6 daddr ${client_v6_cidrs[b]} drop"$'\n'
+                done
+            done
+        fi
+        nft_script+="    }"$'\n'
+        if [ "${#nft_nat_lines[@]}" -gt 0 ]; then
+            nft_script+="    chain postrouting {"$'\n'
+            nft_script+="        type nat hook postrouting priority srcnat; policy accept;"$'\n'
+            local nl
+            for nl in "${nft_nat_lines[@]}"; do
+                nft_script+="${nl}"$'\n'
+            done
+            nft_script+="    }"$'\n'
+        fi
+        nft_script+="}"$'\n'
+
+        local nft_err=""
+        if ! nft_err="$(printf '%s' "$nft_script" | nft -f - 2>&1)"; then
+            json_fail "$json_mode" "failed to apply nftables rules: ${nft_err}"
+        fi
+    fi
+
+    if is_ufw_forward_drop; then
+        warnings+=("UFW is active with DEFAULT_FORWARD_POLICY!=ACCEPT; forwarded client traffic may be blocked")
+    fi
+
+    if [ "$persist" -eq 1 ]; then
+        install -d -o root -g root -m 0700 "$STATE_DIR"
+        printf '%s\n' "$manifest" > "$ROUTING_CONF"
+        chown root:root "$ROUTING_CONF"
+        chmod 0600 "$ROUTING_CONF"
+        install_routing_service
+    fi
+
+    local mss_json=false
+    [ "$mss_mode" == "on" ] && mss_json=true
+    local warnings_json
+    warnings_json="$(json_string_array "${warnings[@]+"${warnings[@]}"}")"
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"return_count":%s,"forward_count":%s,"exit_count":%s,"mss":%s,"warnings":%s}\n' \
+            "$applied_ret" \
+            "$applied_fwd" \
+            "$applied_exit" \
+            "$mss_json" \
+            "$warnings_json"
+    else
+        echo "return_count=${applied_ret}"
+        echo "forward_count=${applied_fwd}"
+        echo "exit_count=${applied_exit}"
+        echo "mss=${mss_json}"
+        for w in "${warnings[@]+"${warnings[@]}"}"; do
+            echo "warning=${w}"
+        done
+    fi
+}
+
+cmd_route_sync() {
+    local manifest_b64="" has_manifest_b64=0 json_mode=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --manifest-b64)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--manifest-b64 requires a value"
+                has_manifest_b64=1
+                manifest_b64="$2"; shift 2 ;;
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    local manifest=""
+    if [ "$has_manifest_b64" -eq 1 ]; then
+        if [ -n "$manifest_b64" ]; then
+            manifest="$(printf '%s' "$manifest_b64" | base64 -d 2>/dev/null | tr -d '\r')" \
+                || json_fail "$json_mode" "invalid base64 in --manifest-b64"
+        fi
+    else
+        manifest="$(cat | tr -d '\r')"
+    fi
+
+    apply_routing_manifest "$manifest" 1 1 "$json_mode"
+}
+
+cmd_route_apply() {
+    local json_mode=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    if [ ! -s "$ROUTING_CONF" ]; then
+        if [ "$json_mode" -eq 1 ]; then
+            printf '{"ok":true,"return_count":0,"forward_count":0,"exit_count":0,"mss":false,"warnings":["no persisted routing.conf found"]}\n'
+        else
+            echo "no persisted routing.conf found"
+        fi
+        return 0
+    fi
+
+    local manifest=""
+    manifest="$(cat "$ROUTING_CONF" | tr -d '\r')"
+    apply_routing_manifest "$manifest" 0 0 "$json_mode"
+}
+
+cmd_route_clear() {
+    local json_mode=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    route_clear_kernel_state
+    rm -f "$ROUTING_CONF"
+    if [ -f "$ROUTING_SERVICE" ]; then
+        systemctl disable awg-routing.service >/dev/null 2>&1 || true
+    fi
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"cleared":true}\n'
+    else
+        echo "cleared=true"
+    fi
+}
+
+cmd_route_status() {
+    local json_mode=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    local has_config=false
+    [ -s "$ROUTING_CONF" ] && has_config=true
+
+    local fwd_v4=false fwd_v6=false
+    [ "$(sysctl -n net.ipv4.ip_forward 2>/dev/null || echo 0)" == "1" ] && fwd_v4=true
+    [ "$(sysctl -n net.ipv6.conf.all.forwarding 2>/dev/null || echo 0)" == "1" ] && fwd_v6=true
+
+    local nft_present=false
+    if command -v nft >/dev/null 2>&1 && nft list table inet "$NFT_TABLE" >/dev/null 2>&1; then
+        nft_present=true
+    fi
+
+    local svc_enabled=false
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled awg-routing.service >/dev/null 2>&1; then
+        svc_enabled=true
+    fi
+
+    local rule_count_v4=0 rule_count_v6=0
+    if command -v ip >/dev/null 2>&1; then
+        rule_count_v4="$(ip -4 rule show 2>/dev/null | awk -F: '{p=$1; gsub(/[^0-9]/,"",p); if(p+0==10050 || (p+0>=10100 && p+0<=10999)) c++} END{print c+0}')"
+        rule_count_v6="$(ip -6 rule show 2>/dev/null | awk -F: '{p=$1; gsub(/[^0-9]/,"",p); if(p+0==10050 || (p+0>=10100 && p+0<=10999)) c++} END{print c+0}')"
+    fi
+
+    local wan_v4 wan_v6
+    wan_v4="$(detect_default_wan_v4 | tr -d '\r\n')"
+    wan_v6="$(detect_default_wan_v6 | tr -d '\r\n')"
+
+    local -a warnings=()
+    if is_ufw_forward_drop; then
+        warnings+=("UFW is active with DEFAULT_FORWARD_POLICY!=ACCEPT; forwarded client traffic may be blocked")
+    fi
+    if [ "$has_config" == "true" ] && [ -z "$wan_v6" ]; then
+        warnings+=("IPv6 default route not found on host")
+    fi
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"has_config":%s,"ip_forward_v4":%s,"ip_forward_v6":%s,"nft_table_present":%s,"service_enabled":%s,"rule_count_v4":%s,"rule_count_v6":%s,"default_wan_v4":%s,"default_wan_v6":%s,"warnings":%s}\n' \
+            "$has_config" \
+            "$fwd_v4" \
+            "$fwd_v6" \
+            "$nft_present" \
+            "$svc_enabled" \
+            "$rule_count_v4" \
+            "$rule_count_v6" \
+            "$(json_nullable_string "$wan_v4")" \
+            "$(json_nullable_string "$wan_v6")" \
+            "$(json_string_array "${warnings[@]+"${warnings[@]}"}")"
+    else
+        echo "has_config=${has_config}"
+        echo "ip_forward_v4=${fwd_v4}"
+        echo "ip_forward_v6=${fwd_v6}"
+        echo "nft_table_present=${nft_present}"
+        echo "service_enabled=${svc_enabled}"
+        echo "rule_count_v4=${rule_count_v4}"
+        echo "rule_count_v6=${rule_count_v6}"
+        echo "default_wan_v4=${wan_v4:-none}"
+        echo "default_wan_v6=${wan_v6:-none}"
+    fi
+}
+
+cmd_route() {
+    local subcmd="${1:-status}"
+    shift || true
+    case "$subcmd" in
+        sync)
+            cmd_route_sync "$@"
+            ;;
+        apply)
+            cmd_route_apply "$@"
+            ;;
+        status)
+            cmd_route_status "$@"
+            ;;
+        clear)
+            cmd_route_clear "$@"
+            ;;
+        *)
+            echo "Error: unknown route subcommand '${subcmd}'" >&2
             usage >&2
             exit 1
             ;;
@@ -818,6 +1853,10 @@ case "$cmd" in
     wg)
         shift || true
         cmd_wg "$@"
+        ;;
+    route)
+        shift || true
+        cmd_route "$@"
         ;;
     iperf3-server)
         shift || true
