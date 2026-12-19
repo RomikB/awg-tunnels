@@ -31,6 +31,9 @@ public static class MasterScriptParser
     public static PingResult ParsePing(string output) =>
         Deserialize<PingResult>(output, "ping");
 
+    public static Iperf3ServerStartResult ParseIperf3ServerStart(string output) =>
+        Deserialize<Iperf3ServerStartResult>(output, "iperf3-server");
+
     private static T Deserialize<T>(string output, string label) where T : class
     {
         var json = ExtractJsonObject(output);

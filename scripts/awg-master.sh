@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_VERSION="0.3.0"
+readonly SCRIPT_VERSION="0.4.0"
 readonly SELF_PATH="/usr/local/sbin/awg-master"
 readonly DEFAULT_REPO="RomikB/awg-tunnels"
 readonly DEFAULT_REF="main"
@@ -30,6 +30,10 @@ Commands:
   wg delete --iface <name> [--json]
                          Bring down, disable, and delete WireGuard interface config
   wg status [--json]     Return live status of all WireGuard interfaces (no private keys)
+  iperf3-server --bind <ip> [--port <port>] [--timeout <sec>] [--json]
+                         Start detached one-shot iperf3 server bound to tunnel IP
+  iperf3-client --target <ip> [--bind <ip>] [--port <port>] [options]
+                         Run iperf3 client and return JSON output
   -v, --version          Print script version
   -h, --help             Show this help message
 EOF
@@ -609,6 +613,155 @@ cmd_ping_target() {
     fi
 }
 
+cmd_iperf3_server() {
+    local bind="" port="5201" timeout_sec="30" json_mode=0
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --bind)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--bind requires a value"
+                bind="$2"; shift 2 ;;
+            --port)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--port requires a value"
+                port="$2"; shift 2 ;;
+            --timeout)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--timeout requires a value"
+                timeout_sec="$2"; shift 2 ;;
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    command -v iperf3 >/dev/null 2>&1 || json_fail "$json_mode" "iperf3 is not installed"
+    [[ "$bind" =~ ^[0-9a-fA-F.:]+$ ]] || json_fail "$json_mode" "invalid bind IP: '$bind'"
+    is_uint "$port" && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || json_fail "$json_mode" "invalid port: '$port'"
+    is_uint "$timeout_sec" && [ "$timeout_sec" -ge 5 ] && [ "$timeout_sec" -le 300 ] || json_fail "$json_mode" "invalid timeout: '$timeout_sec'"
+
+    local err_log="/tmp/awg-iperf3-${port}.log"
+    rm -f "$err_log"
+
+    nohup timeout "${timeout_sec}s" iperf3 -s -1 -B "$bind" -p "$port" </dev/null >/dev/null 2>"$err_log" &
+    local pid=$!
+    sleep 0.25
+
+    if ! kill -0 "$pid" 2>/dev/null; then
+        local err_msg=""
+        if [ -f "$err_log" ]; then
+            err_msg="$(tr '\r\n' ' ' < "$err_log" | sed 's/  */ /g')"
+            rm -f "$err_log"
+        fi
+        [ -n "$err_msg" ] || err_msg="iperf3 server exited immediately"
+        json_fail "$json_mode" "failed to start iperf3 server on ${bind}:${port}: ${err_msg}"
+    fi
+
+    rm -f "$err_log"
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"pid":%s,"bind":"%s","port":%s,"timeout_sec":%s}\n' \
+            "$pid" \
+            "$(json_escape "$bind")" \
+            "$port" \
+            "$timeout_sec"
+    else
+        echo "pid=${pid}"
+        echo "bind=${bind}"
+        echo "port=${port}"
+        echo "timeout_sec=${timeout_sec}"
+    fi
+}
+
+cmd_iperf3_client() {
+    local target="" bind="" port="5201" protocol="tcp" direction="forward"
+    local duration="5" length="" bitrate="" parallel="1" json_mode=0
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --target)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--target requires a value"
+                target="$2"; shift 2 ;;
+            --bind)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--bind requires a value"
+                bind="$2"; shift 2 ;;
+            --port)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--port requires a value"
+                port="$2"; shift 2 ;;
+            --protocol)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--protocol requires a value"
+                protocol="$2"; shift 2 ;;
+            --direction)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--direction requires a value"
+                direction="$2"; shift 2 ;;
+            --duration)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--duration requires a value"
+                duration="$2"; shift 2 ;;
+            --length)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--length requires a value"
+                length="$2"; shift 2 ;;
+            --bitrate)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--bitrate requires a value"
+                bitrate="$2"; shift 2 ;;
+            --parallel)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--parallel requires a value"
+                parallel="$2"; shift 2 ;;
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    command -v iperf3 >/dev/null 2>&1 || json_fail "$json_mode" "iperf3 is not installed"
+    [[ "$target" =~ ^[0-9a-fA-F.:]+$ ]] || json_fail "$json_mode" "invalid target IP: '$target'"
+    if [ -n "$bind" ]; then
+        [[ "$bind" =~ ^[0-9a-fA-F.:]+$ ]] || json_fail "$json_mode" "invalid bind IP: '$bind'"
+    fi
+    is_uint "$port" && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || json_fail "$json_mode" "invalid port: '$port'"
+    [[ "$protocol" == "tcp" || "$protocol" == "udp" ]] || json_fail "$json_mode" "invalid protocol: '$protocol'"
+    [[ "$direction" == "forward" || "$direction" == "reverse" || "$direction" == "bidir" ]] || json_fail "$json_mode" "invalid direction: '$direction'"
+    is_uint "$duration" && [ "$duration" -ge 1 ] && [ "$duration" -le 60 ] || json_fail "$json_mode" "invalid duration: '$duration'"
+    is_uint "$parallel" && [ "$parallel" -ge 1 ] && [ "$parallel" -le 16 ] || json_fail "$json_mode" "invalid parallel streams: '$parallel'"
+    if [ -n "$length" ] && [[ ! "$length" =~ ^[0-9]+[KMGkmg]?$ ]]; then
+        json_fail "$json_mode" "invalid packet length: '$length'"
+    fi
+    if [ -n "$bitrate" ] && [[ ! "$bitrate" =~ ^[0-9]+(\.[0-9]+)?[KMGkmg]?$ ]]; then
+        json_fail "$json_mode" "invalid bitrate: '$bitrate'"
+    fi
+
+    local -a args=(iperf3 -c "$target" -p "$port" -t "$duration" -P "$parallel" --connect-timeout 5000)
+    [ "$json_mode" -eq 1 ] && args+=(-J)
+    [ -n "$bind" ] && args+=(-B "$bind")
+    [ "$protocol" == "udp" ] && args+=(-u)
+    if [ "$direction" == "reverse" ]; then
+        args+=(-R)
+    elif [ "$direction" == "bidir" ]; then
+        args+=(--bidir)
+    fi
+    [ -n "$length" ] && args+=(-l "$length")
+    [ -n "$bitrate" ] && args+=(-b "$bitrate")
+
+    local hard_timeout=$((duration + 25))
+    local out=""
+    local rc=0
+    out="$(timeout "${hard_timeout}s" "${args[@]}" 2>&1)" || rc=$?
+
+    local trimmed_start=""
+    trimmed_start="$(printf '%s' "$out" | sed -n '1{s/^[[:space:]]*//;p;}')"
+    if [ "$json_mode" -eq 1 ]; then
+        if [[ "$trimmed_start" == \{* ]]; then
+            printf '%s\n' "$out"
+            if [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q '"end"'; then
+                exit 0
+            fi
+            exit "$rc"
+        fi
+        json_fail 1 "${out:-iperf3 client failed with exit code ${rc}}"
+    else
+        printf '%s\n' "$out"
+        exit "$rc"
+    fi
+}
+
 cmd="${1:-status}"
 
 case "$cmd" in
@@ -652,6 +805,14 @@ case "$cmd" in
     wg)
         shift || true
         cmd_wg "$@"
+        ;;
+    iperf3-server)
+        shift || true
+        cmd_iperf3_server "$@"
+        ;;
+    iperf3-client)
+        shift || true
+        cmd_iperf3_client "$@"
         ;;
     *)
         echo "Error: unknown command '$cmd'" >&2

@@ -29,7 +29,7 @@
         </StackPanel>
 
         <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="4,0">
-          <TextBlock Text="Этап 2: WireGuard" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+          <TextBlock Text="Этап 4: iperf3" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
           <TextBlock Text="{Binding DatabasePath}" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DatabasePath}" />
         </StackPanel>
       </DockPanel>
@@ -197,8 +197,9 @@
               <DataGridTextColumn Header="Порт" Binding="{Binding PortDisplay}" Width="66" />
               <DataGridTextColumn Header="Handshake" Binding="{Binding HandshakeDisplay}" Width="86" />
               <DataGridTextColumn Header="RX / TX" Binding="{Binding TrafficDisplay}" Width="125" />
-              <DataGridTextColumn Header="RTT" Binding="{Binding RttDisplay}" Width="130" />
-              <DataGridTemplateColumn Header="Действия" Width="108">
+              <DataGridTextColumn Header="RTT" Binding="{Binding RttDisplay}" Width="120" />
+              <DataGridTextColumn Header="iperf3" Binding="{Binding LastBenchmarkDisplay}" Width="140" />
+              <DataGridTemplateColumn Header="Действия" Width="134">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate x:CompileBindings="False">
                     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0">
@@ -206,6 +207,8 @@
                               Command="{Binding $parent[DataGrid].DataContext.RefreshTunnelCommand}" CommandParameter="{Binding}" />
                       <Button Classes="icon-action" Content="⚡" ToolTip.Tip="Пинг v4/v6 внутри туннеля"
                               Command="{Binding $parent[DataGrid].DataContext.PingTunnelCommand}" CommandParameter="{Binding}" />
+                      <Button Classes="icon-action" Content="📊" ToolTip.Tip="Тест пропускной способности iperf3"
+                              Command="{Binding $parent[DataGrid].DataContext.OpenTunnelBenchmarksCommand}" CommandParameter="{Binding}" />
                       <Button Classes="icon-action" Content="🗑" ToolTip.Tip="Удалить туннель с обоих серверов"
                               Command="{Binding $parent[DataGrid].DataContext.DeleteTunnelCommand}" CommandParameter="{Binding}" />
                     </StackPanel>
@@ -286,6 +289,7 @@
                       <TextBlock Text="{Binding SelectedTunnel.RttDisplay}" VerticalAlignment="Center" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
                       <Button Content="Обновить статус" Padding="8,2" Command="{Binding RefreshTunnelCommand}" CommandParameter="{Binding SelectedTunnel}" />
                       <Button Content="Пинг v4/v6" Padding="8,2" Command="{Binding PingTunnelCommand}" CommandParameter="{Binding SelectedTunnel}" />
+                      <Button Content="Тест iperf3" Padding="8,2" Command="{Binding OpenTunnelBenchmarksCommand}" CommandParameter="{Binding SelectedTunnel}" />
                       <Button Content="Удалить туннель" Padding="8,2" Command="{Binding DeleteTunnelCommand}" CommandParameter="{Binding SelectedTunnel}" />
                     </StackPanel>
 
@@ -327,14 +331,151 @@
           </StackPanel>
         </Border>
 
-        <!-- BENCHMARKS PLACEHOLDER -->
-        <Border IsVisible="{Binding IsBenchmarksActive}" Margin="24" Classes="card" VerticalAlignment="Top" MaxWidth="560">
-          <StackPanel Spacing="8">
-            <TextBlock Text="Бенчмарки iperf3 (Этап 4)" FontSize="18" FontWeight="SemiBold" />
-            <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource TextMutedBrush}"
-                       Text="Здесь появится конструктор одиночных и матричных замеров пропускной способности (A→B, B→A, bidir, TCP/UDP, размеры пакетов, скорости) и история из SQLite." />
-          </StackPanel>
-        </Border>
+        <!-- BENCHMARKS (Stage 4: iperf3) -->
+        <Grid IsVisible="{Binding IsBenchmarksActive}" RowDefinitions="Auto,Auto,*" Margin="14,10">
+          <Border Grid.Row="0" Classes="card" Margin="0,0,0,10">
+            <StackPanel Spacing="10">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="Бенчмарки iperf3 (внутри туннеля)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+              </DockPanel>
+
+              <Grid ColumnDefinitions="135,*,135,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="Пресет" VerticalAlignment="Center" Margin="0,0,8,8" />
+                <StackPanel Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="3" Spacing="3" Margin="0,0,0,8">
+                  <ComboBox ItemsSource="{Binding BenchmarkPresetList}"
+                            SelectedItem="{Binding SelectedBenchmarkPreset}"
+                            PlaceholderText="Выберите диагностический пресет (или задайте параметры вручную)…"
+                            HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="models:BenchmarkPreset">
+                        <TextBlock Text="{Binding Name}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <TextBlock Text="{Binding SelectedPresetDescription}"
+                             IsVisible="{Binding HasPresetDescription}"
+                             FontSize="11"
+                             Foreground="{DynamicResource TextMutedBrush}"
+                             TextWrapping="Wrap" />
+                </StackPanel>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Туннель" VerticalAlignment="Center" Margin="0,0,8,8" />
+                <ComboBox Grid.Row="1" Grid.Column="1" ItemsSource="{Binding Tunnels}" SelectedItem="{Binding SelectedBenchmarkTunnel}" HorizontalAlignment="Stretch" Margin="0,0,16,8">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:TunnelItemViewModel">
+                      <TextBlock>
+                        <Run Text="{Binding DirectionDisplay}" FontWeight="SemiBold" />
+                        <Run Text="  " />
+                        <Run Text="{Binding InterfacePair}" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+                      </TextBlock>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+
+                <TextBlock Grid.Row="1" Grid.Column="2" Text="Адрес внутри" VerticalAlignment="Center" Margin="0,0,8,8" />
+                <ComboBox Grid.Row="1" Grid.Column="3" SelectedIndex="{Binding BenchmarkAddressFamilyIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+                  <ComboBoxItem Content="IPv4 (туннельный /30)" />
+                  <ComboBoxItem Content="IPv6 (туннельный /126)" />
+                </ComboBox>
+
+                <Border Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="4"
+                        Background="{DynamicResource SurfaceBannerBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,6"
+                        Margin="0,0,0,8">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding BenchmarkRolesSummary}"
+                               FontFamily="Consolas,Menlo,monospace"
+                               FontSize="11"
+                               VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="1"
+                            Content="⇄ Поменять стороны"
+                            FontSize="11"
+                            Padding="8,3"
+                            Margin="10,0,0,0"
+                            ToolTip.Tip="Поменять местами, на каком сервере поднимается iperf3 -s, а на каком запускается клиент iperf3 -c"
+                            Command="{Binding ToggleSwapBenchmarkRolesCommand}" />
+                  </Grid>
+                </Border>
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Text="Направление" VerticalAlignment="Center" Margin="0,0,8,8" />
+                <ComboBox Grid.Row="3" Grid.Column="1"
+                          ItemsSource="{Binding BenchmarkDirectionOptions}"
+                          SelectedIndex="{Binding BenchmarkDirectionIndex}"
+                          HorizontalAlignment="Stretch"
+                          Margin="0,0,16,8" />
+
+                <TextBlock Grid.Row="3" Grid.Column="2" Text="Протокол / Парам." VerticalAlignment="Center" Margin="0,0,8,8" />
+                <StackPanel Grid.Row="3" Grid.Column="3" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                  <ComboBox SelectedIndex="{Binding BenchmarkProtocolIndex}" Width="90">
+                    <ComboBoxItem Content="TCP" />
+                    <ComboBoxItem Content="UDP" />
+                  </ComboBox>
+                  <TextBlock Text="сек:" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+                  <NumericUpDown Value="{Binding BenchmarkDurationSeconds}" Minimum="1" Maximum="60" FormatString="0" ShowButtonSpinner="False" Width="60" />
+                  <TextBlock Text="потоков:" VerticalAlignment="Center" Foreground="{DynamicResource TextMutedBrush}" />
+                  <NumericUpDown Value="{Binding BenchmarkParallelStreams}" Minimum="1" Maximum="16" FormatString="0" ShowButtonSpinner="False" Width="56" />
+                </StackPanel>
+
+                <TextBlock Grid.Row="4" Grid.Column="0" Text="Размеры (-l)" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding BenchmarkPacketSizesText}" Margin="0,0,16,0"
+                         Watermark="Пусто = auto, или: 128, 512, 1280, 1400, 64K" />
+
+                <TextBlock Grid.Row="4" Grid.Column="2" Text="Скорости (-b)" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Grid.Row="4" Grid.Column="3" Text="{Binding BenchmarkTargetBitratesText}"
+                         Watermark="Опц.: 10M, 50M, 100M (для UDP/TCP)" />
+              </Grid>
+
+              <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+                <Button Grid.Column="0" Content="▶ Запустить тест" Classes="accent" Margin="0,0,8,0"
+                        Command="{Binding RunBenchmarkCommand}" IsEnabled="{Binding !IsBenchmarkRunning}" />
+                <Button Grid.Column="1" Content="■ Стоп" Margin="0,0,12,0"
+                        Command="{Binding CancelBenchmarkCommand}" IsEnabled="{Binding IsBenchmarkRunning}" />
+                <TextBlock Grid.Column="2" Text="{Binding BenchmarkProgressText}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource TextMutedBrush}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                <CheckBox Grid.Column="3" Content="Только выбранный туннель" IsChecked="{Binding FilterBenchmarksBySelectedTunnel}" />
+              </Grid>
+
+              <Border Classes="card" IsVisible="{Binding HasBenchmarkError}" BorderBrush="{DynamicResource StatusErrorBrush}">
+                <TextBlock Text="{Binding BenchmarkErrorText}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" FontSize="12" />
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <DockPanel Grid.Row="1" Margin="2,0,0,4">
+            <TextBlock DockPanel.Dock="Left" Text="ИСТОРИЯ ЗАМЕРОВ (SQLITE)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+            <Button DockPanel.Dock="Right" Content="Очистить историю" FontSize="11" Padding="8,2"
+                    Command="{Binding ClearBenchmarkHistoryCommand}" IsEnabled="{Binding !IsBenchmarkRunning}" />
+          </DockPanel>
+
+          <DataGrid Grid.Row="2"
+                    ItemsSource="{Binding BenchmarkRuns}"
+                    AutoGenerateColumns="False"
+                    IsReadOnly="True"
+                    GridLinesVisibility="Horizontal"
+                    CanUserReorderColumns="True"
+                    CanUserResizeColumns="True"
+                    SelectionMode="Single"
+                    RowHeight="30">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Время" Binding="{Binding TimeDisplay}" Width="110" />
+              <DataGridTextColumn Header="Туннель" Binding="{Binding TunnelDisplay}" Width="*" MinWidth="150" />
+              <DataGridTextColumn Header="Напр." Binding="{Binding DirectionDisplay}" Width="102" />
+              <DataGridTextColumn Header="Прот." Binding="{Binding ProtocolDisplay}" Width="60" />
+              <DataGridTextColumn Header="IP" Binding="{Binding AddressFamilyDisplay}" Width="46" />
+              <DataGridTextColumn Header="Пакет" Binding="{Binding PacketSizeDisplay}" Width="68" />
+              <DataGridTextColumn Header="Лимит" Binding="{Binding TargetRateDisplay}" Width="72" />
+              <DataGridTextColumn Header="Скорость" Binding="{Binding BitrateDisplay}" Width="105" />
+              <DataGridTextColumn Header="Retr." Binding="{Binding RetransmitsDisplay}" Width="64" />
+              <DataGridTextColumn Header="Jitter" Binding="{Binding JitterDisplay}" Width="84" />
+              <DataGridTextColumn Header="Loss" Binding="{Binding LossDisplay}" Width="72" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </Grid>
 
         <!-- SETTINGS -->
         <ScrollViewer IsVisible="{Binding IsSettingsActive}" Margin="24">

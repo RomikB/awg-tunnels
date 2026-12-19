@@ -14,6 +14,7 @@ public sealed partial class TunnelItemViewModel : ObservableObject
     [ObservableProperty] private string _handshakeDisplay = "—";
     [ObservableProperty] private string _trafficDisplay = "—";
     [ObservableProperty] private string _rttDisplay = "—";
+    [ObservableProperty] private string _lastBenchmarkDisplay = "—";
     [ObservableProperty] private string _sideAStatusSummary = "—";
     [ObservableProperty] private string _sideBStatusSummary = "—";
     [ObservableProperty] private string? _lastError;
@@ -147,6 +148,11 @@ public sealed partial class TunnelItemViewModel : ObservableObject
             ? $"{ping.Ipv6.AvgRttMs.Value:0.#}ms"
             : "fail";
         RttDisplay = $"v4:{v4} · v6:{v6}";
+    }
+
+    public void ApplyLatestBenchmark(BenchmarkRun? run)
+    {
+        LastBenchmarkDisplay = run is null ? "—" : run.ShortSummary;
     }
 
     private static string FormatInterfaceSummary(WgInterfaceStatus? iface)

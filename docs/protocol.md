@@ -17,7 +17,7 @@ Contract between the desktop client (`AwgTunnels.Core` / `AwgTunnels.UI`) and th
 
 ---
 
-## Stage 1–2 Commands (Implemented in `0.3.0`)
+## Stage 1–2 & 4 Commands (Implemented in `0.4.0`)
 
 ### `--version` / `-v`
 Prints `awg-master <version>`.
@@ -135,17 +135,31 @@ Pings an IPv4 or IPv6 address (auto-selects `-4` or `-6`).
 
 ---
 
-## Planned Commands (Stages 3–4)
+### `iperf3-server --bind <ip> [--port <port>] [--timeout <sec>] --json`
+Starts a detached one-shot `iperf3 -s -1` bound strictly to the internal tunnel IP, auto-terminating after 1 test or `<timeout>` seconds.
+
+```json
+{
+  "ok": true,
+  "pid": 12345,
+  "bind": "10.200.0.2",
+  "port": 5201,
+  "timeout_sec": 30
+}
+```
+
+### `iperf3-client --target <ip> [--bind <ip>] [--port <port>] [--protocol tcp|udp] [--direction forward|reverse|bidir] [--duration <sec>] [--length <size>] [--bitrate <rate>] [--parallel <n>] --json`
+Runs `iperf3 -c ... -J` bound to the local tunnel IP and prints the native `iperf3` JSON result (or `{"ok":false,"error":"..."}` on launch error).
+
+---
+
+## Planned Commands (Stage 3)
 
 ### Stage 3: AmneziaWG Tunnels
 - `awg key-ensure --json`
 - `awg create ... --jc <n> --jmin <n> --jmax <n> --s1 <n> --s2 <n> --h1 <n> --h2 <n> --h3 <n> --h4 <n> --json`
 - `awg delete --iface <name> --json`
 - `awg status --json`
-
-### Stage 4: Throughput Testing (`iperf3`)
-- `iperf3-server --bind <tunnel-ip> --port <port> --timeout <sec> --json`
-- `iperf3-client --target <tunnel-ip> --bind <tunnel-ip> --port <port> [protocol/direction/length/rate flags] --json`
 
 ---
 

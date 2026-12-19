@@ -189,5 +189,11 @@ public sealed class TunnelOrchestratorAndRepoTests : IDisposable
 
         public Task<PingResult> PingAsync(Server server, AppSettings settings, string targetIp, int count = 2, CancellationToken ct = default) =>
             Task.FromResult(new PingResult { Ok = true, Target = targetIp, Reachable = true, AvgRttMs = 15.2, PacketLossPct = 0 });
+
+        public Task<Iperf3ServerStartResult> StartIperf3ServerAsync(Server server, AppSettings settings, string bindIp, int port, int timeoutSec, CancellationToken ct = default) =>
+            Task.FromResult(new Iperf3ServerStartResult { Ok = true, Pid = 123, Bind = bindIp, Port = port, TimeoutSec = timeoutSec });
+
+        public Task<string> RunIperf3ClientAsync(Server server, AppSettings settings, Iperf3ClientRequest request, CancellationToken ct = default) =>
+            Task.FromResult("""{"end":{"sum_received":{"bits_per_second":500000000},"sum_sent":{"retransmits":0}}}""");
     }
 }

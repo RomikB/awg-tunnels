@@ -140,6 +140,60 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         return result;
     }
 
+    public async Task<Iperf3ServerStartResult> StartIperf3ServerAsync(
+        Server server,
+        AppSettings settings,
+        string bindIp,
+        int port,
+        int timeoutSec,
+        CancellationToken ct = default)
+    {
+        var args = $"iperf3-server --bind {ShellQuote(bindIp.Trim())} --port {port} --timeout {Math.Clamp(timeoutSec, 5, 300)} --json";
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args, ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseIperf3ServerStart(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"iperf3-server failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<string> RunIperf3ClientAsync(
+        Server server,
+        AppSettings settings,
+        Iperf3ClientRequest request,
+        CancellationToken ct = default)
+    {
+        var proto = request.Protocol == BenchmarkProtocol.Udp ? "udp" : "tcp";
+        var args = new StringBuilder("iperf3-client");
+        args.Append(" --target ").Append(ShellQuote(request.TargetIp.Trim()));
+        if (!string.IsNullOrWhiteSpace(request.BindIp))
+            args.Append(" --bind ").Append(ShellQuote(request.BindIp.Trim()));
+        args.Append(" --port ").Append(request.Port);
+        args.Append(" --protocol ").Append(proto);
+        args.Append(" --direction ").Append(ShellQuote(request.Direction));
+        args.Append(" --duration ").Append(Math.Clamp(request.DurationSeconds, 1, 60));
+        args.Append(" --parallel ").Append(Math.Clamp(request.ParallelStreams, 1, 16));
+        if (!string.IsNullOrWhiteSpace(request.PacketLength))
+            args.Append(" --length ").Append(ShellQuote(request.PacketLength.Trim()));
+        if (!string.IsNullOrWhiteSpace(request.TargetBitrate))
+            args.Append(" --bitrate ").Append(ShellQuote(request.TargetBitrate.Trim()));
+        args.Append(" --json");
+
+        var cmdTimeout = TimeSpan.FromSeconds(Math.Clamp(request.DurationSeconds, 1, 60) + 35);
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args.ToString(), ct, cmdTimeout);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        // If awg-master returned an error wrapper {"ok":false,"error":"..."}, surface it cleanly.
+        if (stdout.Contains("\"ok\":false", StringComparison.OrdinalIgnoreCase) && !stdout.Contains("\"end\"", StringComparison.Ordinal))
+        {
+            var errObj = MasterScriptParser.ParseIperf3ServerStart(stdout);
+            throw new InvalidOperationException(errObj.Error ?? $"iperf3-client failed (exit {exitCode}).");
+        }
+
+        return stdout;
+    }
+
     public void DisconnectAll()
     {
         foreach (var (_, session) in _sessions)
@@ -164,7 +218,8 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         Server server,
         AppSettings settings,
         string args,
-        CancellationToken ct)
+        CancellationToken ct,
+        TimeSpan? commandTimeoutOverride = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
@@ -173,6 +228,7 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
             throw new InvalidOperationException("SSH username is not configured in Settings.");
 
         var fullCommand = $"sudo -n {ShellQuote(AppSettings.MasterScriptPath)} {args}";
+        var effectiveTimeout = commandTimeoutOverride ?? CommandTimeout;
         var sessionKey = GetSessionKey(server);
         var fingerprint = BuildFingerprint(server, settings);
         var session = _sessions.GetOrAdd(sessionKey, _ => new PooledSession());
@@ -191,9 +247,9 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
                     var client = await EnsureConnectedClientAsync(session, server, settings, username, fingerprint, ct);
 
                     using var cmd = client.CreateCommand(fullCommand);
-                    cmd.CommandTimeout = CommandTimeout;
+                    cmd.CommandTimeout = effectiveTimeout;
                     using var cmdCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    cmdCts.CancelAfter(CommandTimeout);
+                    cmdCts.CancelAfter(effectiveTimeout);
 
                     await cmd.ExecuteAsync(cmdCts.Token);
                     var stdout = cmd.Result;

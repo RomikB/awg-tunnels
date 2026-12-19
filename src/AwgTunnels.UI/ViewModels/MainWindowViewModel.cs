@@ -22,13 +22,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly ServerRepository _serverRepo;
     private readonly SettingsRepository _settingsRepo;
     private readonly TunnelRepository _tunnelRepo;
+    private readonly BenchmarkRepository _benchmarkRepo;
     private readonly WorkspaceTransferService _transferService;
     private readonly ISshMasterClient _sshClient;
     private readonly TunnelOrchestrator _tunnelOrchestrator;
+    private readonly BenchmarkOrchestrator _benchmarkOrchestrator;
     private readonly Action<string> _applyTheme;
 
     private readonly List<ServerItemViewModel> _allServers = [];
     private readonly List<TunnelItemViewModel> _allTunnels = [];
+    private readonly List<BenchmarkRunItemViewModel> _allBenchmarks = [];
+    private CancellationTokenSource? _benchmarkCts;
 
     [ObservableProperty] private AppSection _activeSection = AppSection.Dashboard;
     [ObservableProperty] private string _searchText = string.Empty;
@@ -55,9 +59,33 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private int _themeIndex;
     [ObservableProperty] private bool _includeSecretsInExport;
 
+    // Benchmarks (Stage 4: iperf3)
+    [ObservableProperty] private TunnelItemViewModel? _selectedBenchmarkTunnel;
+    [ObservableProperty] private BenchmarkPreset? _selectedBenchmarkPreset;
+    [ObservableProperty] private string _selectedPresetDescription = string.Empty;
+    [ObservableProperty] private bool _swapBenchmarkRoles;
+    [ObservableProperty] private string _benchmarkRolesSummary = "Выберите туннель.";
+    [ObservableProperty] private int _benchmarkAddressFamilyIndex; // 0: v4, 1: v6
+    [ObservableProperty] private int _benchmarkDirectionIndex = 2; // 0: fwd, 1: rev, 2: both seq, 3: bidir
+    [ObservableProperty] private int _benchmarkProtocolIndex; // 0: TCP, 1: UDP
+    [ObservableProperty] private int _benchmarkDurationSeconds = 5;
+    [ObservableProperty] private int _benchmarkParallelStreams = 1;
+    [ObservableProperty] private string _benchmarkPacketSizesText = string.Empty;
+    [ObservableProperty] private string _benchmarkTargetBitratesText = string.Empty;
+    [ObservableProperty] private bool _filterBenchmarksBySelectedTunnel;
+    [ObservableProperty] private bool _isBenchmarkRunning;
+    [ObservableProperty] private string _benchmarkProgressText = "Готово к запуску";
+    [ObservableProperty] private string _benchmarkErrorText = string.Empty;
+
+    public IReadOnlyList<BenchmarkPreset> BenchmarkPresetList { get; } = BenchmarkPresets.All;
+    public ObservableCollection<string> BenchmarkDirectionOptions { get; } = [];
     public ObservableCollection<ServerItemViewModel> Servers { get; } = [];
     public ObservableCollection<TunnelItemViewModel> Tunnels { get; } = [];
+    public ObservableCollection<BenchmarkRunItemViewModel> BenchmarkRuns { get; } = [];
     public ObservableCollection<CommandLogEntry> CommandLogs { get; } = [];
+
+    public bool HasBenchmarkError => !string.IsNullOrWhiteSpace(BenchmarkErrorText);
+    public bool HasPresetDescription => !string.IsNullOrWhiteSpace(SelectedPresetDescription);
 
     public int TotalServersCount => _allServers.Count;
     public int OnlineServersCount => _allServers.Count(s => s.Status == ServerStatus.Online);
@@ -95,18 +123,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ServerRepository serverRepo,
         SettingsRepository settingsRepo,
         TunnelRepository tunnelRepo,
+        BenchmarkRepository benchmarkRepo,
         WorkspaceTransferService transferService,
         ISshMasterClient sshClient,
         TunnelOrchestrator tunnelOrchestrator,
+        BenchmarkOrchestrator benchmarkOrchestrator,
         Action<string> applyTheme)
     {
         _db = db;
         _serverRepo = serverRepo;
         _settingsRepo = settingsRepo;
         _tunnelRepo = tunnelRepo;
+        _benchmarkRepo = benchmarkRepo;
         _transferService = transferService;
         _sshClient = sshClient;
         _tunnelOrchestrator = tunnelOrchestrator;
+        _benchmarkOrchestrator = benchmarkOrchestrator;
         _applyTheme = applyTheme;
 
         _sshClient.CommandLogged += OnCommandLogged;
@@ -143,6 +175,51 @@ public sealed partial class MainWindowViewModel : ObservableObject
             InspectorTabIndex = 1;
     }
 
+    partial void OnBenchmarkErrorTextChanged(string value) =>
+        OnPropertyChanged(nameof(HasBenchmarkError));
+
+    partial void OnSelectedPresetDescriptionChanged(string value) =>
+        OnPropertyChanged(nameof(HasPresetDescription));
+
+    partial void OnSelectedBenchmarkPresetChanged(BenchmarkPreset? value)
+    {
+        if (value is null)
+        {
+            SelectedPresetDescription = string.Empty;
+            return;
+        }
+
+        SelectedPresetDescription = value.Description;
+        BenchmarkProtocolIndex = value.Protocol == BenchmarkProtocol.Udp ? 1 : 0;
+        BenchmarkDirectionIndex = value.DirectionMode switch
+        {
+            BenchmarkDirectionMode.Reverse => 1,
+            BenchmarkDirectionMode.BothSequential => 2,
+            BenchmarkDirectionMode.Bidir => 3,
+            _ => 0
+        };
+        BenchmarkDurationSeconds = value.DurationSeconds;
+        BenchmarkParallelStreams = value.ParallelStreams;
+        BenchmarkPacketSizesText = value.PacketSizesText;
+        BenchmarkTargetBitratesText = value.TargetBitratesText;
+    }
+
+    partial void OnSelectedBenchmarkTunnelChanged(TunnelItemViewModel? value)
+    {
+        RefreshBenchmarkRoleAndDirectionLabels();
+        if (FilterBenchmarksBySelectedTunnel)
+            ApplyBenchmarkFilter();
+    }
+
+    partial void OnBenchmarkAddressFamilyIndexChanged(int value) =>
+        RefreshBenchmarkRoleAndDirectionLabels();
+
+    partial void OnSwapBenchmarkRolesChanged(bool value) =>
+        RefreshBenchmarkRoleAndDirectionLabels();
+
+    partial void OnFilterBenchmarksBySelectedTunnelChanged(bool value) =>
+        ApplyBenchmarkFilter();
+
     [RelayCommand]
     private void Navigate(string section)
     {
@@ -171,16 +248,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 _allServers.Add(new ServerItemViewModel(s, settings.SshUsername));
 
             var dbTunnels = await _tunnelRepo.GetAllAsync();
+            var latestBenchmarks = await _benchmarkRepo.GetLatestByTunnelMapAsync();
             _allTunnels.Clear();
             foreach (var t in dbTunnels)
             {
                 var (slugA, slugB) = ResolveSlugs(t);
-                _allTunnels.Add(new TunnelItemViewModel(t, slugA, slugB));
+                var tvm = new TunnelItemViewModel(t, slugA, slugB);
+                if (latestBenchmarks.TryGetValue(t.Id, out var latest))
+                    tvm.ApplyLatestBenchmark(latest);
+                _allTunnels.Add(tvm);
+            }
+
+            var recentRuns = await _benchmarkRepo.GetRecentAsync(200);
+            _allBenchmarks.Clear();
+            foreach (var run in recentRuns)
+            {
+                var (slugA, slugB) = ResolveTunnelServerSlugs(run.TunnelId);
+                _allBenchmarks.Add(new BenchmarkRunItemViewModel(run, ResolveTunnelLabel(run.TunnelId), slugA, slugB));
             }
 
             ApplyFilter();
+            RefreshBenchmarkRoleAndDirectionLabels();
+            ApplyBenchmarkFilter();
             UpdateCounts();
-            StatusBanner = $"Загружено серверов: {_allServers.Count}, туннелей: {_allTunnels.Count}";
+            StatusBanner = $"Загружено серверов: {_allServers.Count}, туннелей: {_allTunnels.Count}, замеров: {_allBenchmarks.Count}";
         }
         catch (Exception ex)
         {
@@ -260,8 +351,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             await _serverRepo.DeleteAsync(item.Id);
             _allServers.Remove(item);
-            _allTunnels.RemoveAll(t => t.Model.ServerAId == item.Id || t.Model.ServerBId == item.Id);
+            var removedTunnelIds = _allTunnels
+                .Where(t => t.Model.ServerAId == item.Id || t.Model.ServerBId == item.Id)
+                .Select(t => t.Id)
+                .ToHashSet();
+            _allTunnels.RemoveAll(t => removedTunnelIds.Contains(t.Id));
+            _allBenchmarks.RemoveAll(b => removedTunnelIds.Contains(b.Model.TunnelId));
             ApplyFilter();
+            ApplyBenchmarkFilter();
             UpdateCounts();
             StatusBanner = $"Сервер '{item.Slug}' удалён.";
         }
@@ -548,7 +645,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             var warnings = await _tunnelOrchestrator.DeleteTunnelAsync(item.Model, serverA, serverB, BuildCurrentSettings());
             _allTunnels.Remove(item);
+            _allBenchmarks.RemoveAll(b => b.Model.TunnelId == item.Id);
             ApplyFilter();
+            ApplyBenchmarkFilter();
             UpdateCounts();
 
             StatusBanner = warnings.Count == 0
@@ -763,6 +862,140 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void OpenTunnelBenchmarks(TunnelItemViewModel? item)
+    {
+        item ??= SelectedTunnel;
+        if (item is not null)
+            SelectedBenchmarkTunnel = item;
+        ActiveSection = AppSection.Benchmarks;
+    }
+
+    [RelayCommand]
+    private void ToggleSwapBenchmarkRoles() => SwapBenchmarkRoles = !SwapBenchmarkRoles;
+
+    [RelayCommand]
+    private async Task RunBenchmarkAsync()
+    {
+        BenchmarkErrorText = string.Empty;
+
+        var targetTunnel = SelectedBenchmarkTunnel;
+        if (targetTunnel is null)
+        {
+            BenchmarkErrorText = "Выберите туннель для тестирования.";
+            return;
+        }
+
+        var serverA = _allServers.FirstOrDefault(s => s.Id == targetTunnel.Model.ServerAId)?.Model;
+        var serverB = _allServers.FirstOrDefault(s => s.Id == targetTunnel.Model.ServerBId)?.Model;
+        if (serverA is null || serverB is null)
+        {
+            BenchmarkErrorText = "Один из серверов выбранного туннеля не найден.";
+            return;
+        }
+
+        var settings = BuildCurrentSettings();
+        var sshErrors = ServerValidator.ValidateSshSettings(settings);
+        if (sshErrors.Count > 0)
+        {
+            BenchmarkErrorText = string.Join(" ", sshErrors);
+            return;
+        }
+
+        var protocol = BenchmarkProtocolIndex == 1 ? BenchmarkProtocol.Udp : BenchmarkProtocol.Tcp;
+        var directionMode = BenchmarkDirectionIndex switch
+        {
+            1 => BenchmarkDirectionMode.Reverse,
+            2 => BenchmarkDirectionMode.BothSequential,
+            3 => BenchmarkDirectionMode.Bidir,
+            _ => BenchmarkDirectionMode.Forward
+        };
+        var af = BenchmarkAddressFamilyIndex == 1 ? BenchmarkAddressFamily.Ipv6 : BenchmarkAddressFamily.Ipv4;
+
+        var request = new BenchmarkMatrixRequest
+        {
+            Tunnel = targetTunnel.Model,
+            DirectionMode = directionMode,
+            Protocol = protocol,
+            AddressFamily = af,
+            SwapClientServer = SwapBenchmarkRoles,
+            DurationSeconds = Math.Clamp(BenchmarkDurationSeconds, 1, 60),
+            ParallelStreams = Math.Clamp(BenchmarkParallelStreams, 1, 16),
+            PacketLengths = BenchmarkOrchestrator.ParseTokenList(BenchmarkPacketSizesText),
+            TargetBitrates = BenchmarkOrchestrator.ParseTokenList(BenchmarkTargetBitratesText)
+        };
+
+        var totalSteps = BenchmarkOrchestrator.ExpandMatrix(request).Count;
+        _benchmarkCts = new CancellationTokenSource();
+        IsBenchmarkRunning = true;
+        BenchmarkProgressText = $"Подготовка ({totalSteps} прогон(ов))...";
+
+        var progress = new Progress<string>(msg =>
+        {
+            BenchmarkProgressText = msg;
+            StatusBanner = msg;
+        });
+
+        try
+        {
+            var completed = await _benchmarkOrchestrator.RunMatrixAsync(
+                request,
+                serverA,
+                serverB,
+                settings,
+                progress,
+                run => Dispatcher.UIThread.Post(() =>
+                {
+                    var label = ResolveTunnelLabel(run.TunnelId);
+                    var (slugA, slugB) = ResolveTunnelServerSlugs(run.TunnelId);
+                    _allBenchmarks.Insert(0, new BenchmarkRunItemViewModel(run, label, slugA, slugB));
+                    targetTunnel.ApplyLatestBenchmark(run);
+                    ApplyBenchmarkFilter();
+                }),
+                _benchmarkCts.Token);
+
+            BenchmarkProgressText = $"Завершено: {completed.Count}/{totalSteps} прогон(ов).";
+            StatusBanner = $"iperf3 завершён ({completed.Count}/{totalSteps}).";
+        }
+        catch (OperationCanceledException)
+        {
+            BenchmarkProgressText = "Остановлено пользователем.";
+            StatusBanner = "iperf3 тест отменён.";
+        }
+        catch (Exception ex)
+        {
+            BenchmarkErrorText = ex.Message;
+            BenchmarkProgressText = "Ошибка выполнения.";
+            StatusBanner = $"iperf3 ошибка: {ex.Message}";
+        }
+        finally
+        {
+            _benchmarkCts.Dispose();
+            _benchmarkCts = null;
+            IsBenchmarkRunning = false;
+        }
+    }
+
+    [RelayCommand]
+    private void CancelBenchmark() => _benchmarkCts?.Cancel();
+
+    [RelayCommand]
+    private async Task ClearBenchmarkHistoryAsync()
+    {
+        if (ConfirmDeleteAsync is not null)
+        {
+            var ok = await ConfirmDeleteAsync("Очистить всю историю замеров iperf3?");
+            if (!ok) return;
+        }
+
+        await _benchmarkRepo.ClearAllAsync();
+        _allBenchmarks.Clear();
+        foreach (var t in _allTunnels)
+            t.ApplyLatestBenchmark(null);
+        ApplyBenchmarkFilter();
+        StatusBanner = "История iperf3 очищена.";
+    }
+
+    [RelayCommand]
     private void ClearLogs() => CommandLogs.Clear();
 
     private AppSettings BuildCurrentSettings() => new()
@@ -866,6 +1099,70 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SelectedTunnel = selectedTunnelId.HasValue
             ? Tunnels.FirstOrDefault(x => x.Id == selectedTunnelId.Value) ?? Tunnels.FirstOrDefault()
             : Tunnels.FirstOrDefault();
+
+        var selectedBenchId = SelectedBenchmarkTunnel?.Id;
+        SelectedBenchmarkTunnel = selectedBenchId.HasValue
+            ? _allTunnels.FirstOrDefault(x => x.Id == selectedBenchId.Value) ?? _allTunnels.FirstOrDefault()
+            : _allTunnels.FirstOrDefault();
+    }
+
+    private void ApplyBenchmarkFilter()
+    {
+        BenchmarkRuns.Clear();
+        var filterId = FilterBenchmarksBySelectedTunnel ? SelectedBenchmarkTunnel?.Id : null;
+        foreach (var item in _allBenchmarks)
+        {
+            if (filterId is null || item.Model.TunnelId == filterId.Value)
+                BenchmarkRuns.Add(item);
+        }
+    }
+
+    private string ResolveTunnelLabel(Guid tunnelId)
+    {
+        var t = _allTunnels.FirstOrDefault(x => x.Id == tunnelId);
+        return t is null ? "?" : $"{t.DirectionDisplay} ({t.ProtocolTransportDisplay})";
+    }
+
+    private (string SlugA, string SlugB) ResolveTunnelServerSlugs(Guid tunnelId)
+    {
+        var t = _allTunnels.FirstOrDefault(x => x.Id == tunnelId);
+        return t is null ? ("A", "B") : (t.ServerASlug, t.ServerBSlug);
+    }
+
+    private void RefreshBenchmarkRoleAndDirectionLabels()
+    {
+        var savedIdx = BenchmarkDirectionIndex is >= 0 and <= 3 ? BenchmarkDirectionIndex : 2;
+        var t = SelectedBenchmarkTunnel;
+        if (t is null)
+        {
+            BenchmarkRolesSummary = "Выберите туннель.";
+            BenchmarkDirectionOptions.Clear();
+            BenchmarkDirectionOptions.Add("A → B (от клиента к серверу)");
+            BenchmarkDirectionOptions.Add("B → A (reverse -R)");
+            BenchmarkDirectionOptions.Add("Обе стороны по очереди");
+            BenchmarkDirectionOptions.Add("Одновременно (bidir)");
+            BenchmarkDirectionIndex = savedIdx;
+            return;
+        }
+
+        var useV6 = BenchmarkAddressFamilyIndex == 1;
+        var clientSlug = SwapBenchmarkRoles ? t.ServerBSlug : t.ServerASlug;
+        var serverSlug = SwapBenchmarkRoles ? t.ServerASlug : t.ServerBSlug;
+        var clientIp = SwapBenchmarkRoles
+            ? (useV6 ? t.Model.Ipv6BHost : t.Model.Ipv4BHost)
+            : (useV6 ? t.Model.Ipv6AHost : t.Model.Ipv4AHost);
+        var serverIp = SwapBenchmarkRoles
+            ? (useV6 ? t.Model.Ipv6AHost : t.Model.Ipv4AHost)
+            : (useV6 ? t.Model.Ipv6BHost : t.Model.Ipv4BHost);
+
+        BenchmarkRolesSummary = $"Клиент iperf3 (-c): {clientSlug} ({clientIp})   ⇄   Сервер iperf3 (-s): {serverSlug} ({serverIp})";
+
+        BenchmarkDirectionOptions.Clear();
+        BenchmarkDirectionOptions.Add($"{clientSlug} → {serverSlug} (от клиента к серверу)");
+        BenchmarkDirectionOptions.Add($"{serverSlug} → {clientSlug} (reverse -R)");
+        BenchmarkDirectionOptions.Add($"Обе стороны ({clientSlug}→{serverSlug}, затем {serverSlug}→{clientSlug})");
+        BenchmarkDirectionOptions.Add($"Одновременно ({clientSlug} ↔ {serverSlug}, bidir)");
+        BenchmarkDirectionIndex = savedIdx;
     }
 
     private void UpdateCounts()
