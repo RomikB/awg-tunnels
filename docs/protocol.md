@@ -58,8 +58,8 @@ Downloads `scripts/awg-master.sh` from GitHub, strips `\r`, checks `#!` shebang,
 ```json
 {
   "ok": true,
-  "previous_version": "0.2.0",
-  "new_version": "0.3.0"
+  "previous_version": "0.6.0",
+  "new_version": "0.7.0"
 }
 ```
 
@@ -268,7 +268,7 @@ Creates or updates an ingress **AmneziaWG 2.0 / 3.1** hub interface (`/etc/amnez
 Idempotently stops `awg-quick down <iface>`, deletes the link if present, disables `awg-quick@<iface>`, and removes `/etc/amnezia/amneziawg/<iface>.conf`.
 
 ### `awg status --json`
-Parses `awg show all dump` into JSON **without** exposing private keys.
+Parses `awg show all dump` into JSON **without** exposing private keys. Because `awg show all dump` appends obfuscation columns to interface header lines, headers are detected by interface name change rather than fixed column count.
 
 ```json
 {
@@ -289,7 +289,8 @@ Parses `awg show all dump` into JSON **without** exposing private keys.
 
 ## Planned Commands (Inter-server AmneziaWG Tunnels)
 
-- `awg create ... --jc <n> --jmin <n> --jmax <n> --s1 <n> --s2 <n> --h1 <n> --h2 <n> --h3 <n> --h4 <n> --json`
+- `awg create ... --s1 <n> --s2 <n> --s3 <n> --s4 <n> --h1 <val> --h2 <val> --h3 <val> --h4 <val> [--jc <n> --jmin <n> --jmax <n>] [--header-protection-key <b64>] [--random-trailers on|off] [--disable-cookies on|off] [--content-padding-addition <uint|min-max>] [--transit] --json`
+- `awg set-transit --iface <name> --enabled true|false [--peer-ipv4 <cidr>] [--peer-ipv6 <cidr>] --json`
 
 ---
 

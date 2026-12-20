@@ -23,6 +23,14 @@ awg-tunnels/
     └── AwgTunnels.Tests/   # xUnit tests for parser, X25519, allocators, planner, layout, storage & orchestrators
 ```
 
+## Features
+
+- Dual-stack (`IPv4/30 + IPv6/126`) inter-server WireGuard tunnels with live status, ping, and transit mode.
+- WireGuard and **AmneziaWG 2.0 / 3.1** ingress hubs (`wg-in-N`, `awg-in-N`) with local X25519 keygen, `.conf` export, QR codes, and per-device overrides (`Jc`, `Jmin`, `Jmax`, `I1`, `ContentPaddingAddition`).
+- Declarative End-to-End L3 PBR routing chains (Option 2B: `ip rule` + `nftables` MSS clamping, isolation, IPv4/IPv6 NAT66 on Exit, `awg-routing.service` persistence).
+- Interactive network topology graph (`TopologyCanvas`) with `IN`/`EXIT` badges and route chain highlighting.
+- `iperf3` throughput benchmarks (TCP/UDP, IPv4/IPv6, `forward`/`reverse`/`both`/`bidir`, diagnostic presets).
+
 ## Build & Run Desktop Client (.NET 10 / Avalonia UI)
 
 ```powershell
@@ -52,12 +60,14 @@ curl -fsSL https://raw.githubusercontent.com/RomikB/awg-tunnels/main/scripts/ini
   | sudo bash -s -- --pubkey "ssh-ed25519 AAAA..."
 ```
 
-### Non-interactive mode with key generation
+### Non-interactive mode with key generation and full utilities install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/RomikB/awg-tunnels/main/scripts/init.sh \
-  | sudo bash -s -- --generate-key
+  | sudo bash -s -- --generate-key --install-tools
 ```
+
+Available tool install flags: `--install-tools` (all), `--install-base-tools` (`wireguard-tools`, `nftables`, `iperf3`), `--install-awg` (`ppa:amnezia/ppa` → `amneziawg`, `amneziawg-tools`), `--skip-tools`.
 
 ### Local testing before pushing
 

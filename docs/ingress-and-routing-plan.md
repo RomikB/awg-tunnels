@@ -1,6 +1,6 @@
 # План работ: входные туннели (Ingress) и маршрутизация по цепочкам (Вариант 2Б)
 
-Документ фиксирует архитектуру, контракты и поэтапный план внедрения входных WireGuard-туннелей для подключения клиентских устройств и End-to-End L3-маршрутизации через существующие межсерверные туннели (`awg-master v0.5.0`).
+Документ фиксирует архитектуру, контракты и поэтапный план внедрения входных WireGuard / AmneziaWG (`2.0` / `3.1`) туннелей для подключения клиентских устройств и End-to-End L3-маршрутизации через существующие межсерверные туннели (`awg-master v0.5.0–v0.7.0`).
 
 ---
 
@@ -129,7 +129,9 @@
 ### 4.1. Миграции схемы БД (`AppDatabase.InitializeAsync`)
 - Безопасные `ALTER TABLE` с предварительной проверкой `PRAGMA table_info(...)`:
   - `tunnels.is_transit INTEGER NOT NULL DEFAULT 0`
+  - `servers.has_awg_quick INTEGER NOT NULL DEFAULT 0`
   - `servers.has_nft INTEGER NOT NULL DEFAULT 0`
+  - `ingress_clients.awg_client_overrides_json TEXT NULL`
 - Новые таблицы:
   - `ingress_nodes` (`id`, `server_id`, `iface_name`, `protocol`, `awg_params_json`, `direction`, `endpoint_family`, `listen_port`, `ipv4_subnet`, `ipv4_gateway`, `ipv6_subnet`, `ipv6_gateway`, `dns_v4`, `dns_v6`, `mtu`, `is_enabled`, `comment`, `created_utc`)
     - Поле `protocol`: `TunnelProtocol` (`WireGuard = 0`, `AmneziaWg = 1`; на первом шаге UI/скрипт реализуют `WireGuard`, поле закладывается сразу, см. раздел 7.3).
@@ -146,6 +148,7 @@
 - `IngressIpv4PoolCidr` (по умолчанию `"10.210.0.0/16"`)
 - `DefaultClientDnsV4` (по умолчанию `"1.1.1.1"`)
 - `DefaultClientDnsV6` (по умолчанию `"2606:4700:4700::1111"`)
+- Настройки генерации AmneziaWG по умолчанию (`DefaultAwgVersion = V3_1`, диапазоны `AwgJc/Jmin/Jmax/SPadding/S4`, `DefaultAwgMtu = 1360`, `AwgDefaultI1`, `AwgDefaultRandomTrailers`, `AwgDefaultDisableCookies`, `AwgDefaultContentPaddingAddition`)
 
 ### 4.3. Модели и репозитории
 - Модели: `IngressNode`, `IngressClient`, `RouteChain`, `RouteHop`, `ServerRoutingPlan` (и DTO ответов `route sync` / `route status` в `MasterResponses.cs`).
@@ -218,12 +221,13 @@
 - [x] Проверить сборку и тесты (`dotnet build` + `dotnet test`).
 
 ### Фаза 5 — Живая проверка и документация
-- [ ] Выполнить `self-update` на тестовых серверах до `v0.5.0`.
+- [ ] Выполнить `self-update` на тестовых серверах до `v0.7.0`.
+- [ ] Проверить входной узел AmneziaWG 3.1 (`awg status --json` показывает `UP`/`ACTIVE` и живые `Handshake`/`RX/TX`, работают `RandomTrailers`/`DisableCookies`/`ContentPaddingAddition`, клиентские `Jc`/`Jmin`/`Jmax`/`I1` и их переопределение на устройстве).
 - [ ] Проверить простой сценарий `1 хоп` (`S1 → S2 (Exit)`) с подключением реального устройства по QR-коду.
 - [ ] Проверить ветвящийся сценарий `S1(wg-in-1, wg-in-2) --T12--> S2 --T23--> S3` и `S2 --T24--> S4` с одного общего туннеля `T12`.
 - [ ] Проверить внешний IPv4 и IPv6 (если есть на Exit), `traceroute`, скорость/отсутствие подвисаний HTTPS (MSS clamping), работу `ping`/`iperf3` между серверами.
 - [ ] Проверить сохранение маршрутов после перезагрузки одного из серверов (`awg-routing.service`).
-- [x] Обновить `AGENTS.md` и `README.md` под новую функциональность и `awg-master v0.5.0`.
+- [x] Обновить `AGENTS.md`, `README.md` и `docs/protocol.md` под `awg-master v0.7.0` и опциональную установку утилит в `scripts/init.sh`.
 
 ---
 
@@ -254,20 +258,11 @@
 - **По доменам:**
   - Чистый L3 не видит доменные имена, но архитектура позволяет позже добавить на `S1` локальный DNS-резолвер (например, `dnsmasq` с поддержкой `nftset`), динамически наполняющий `nftables set` для соответствующего правила, либо обновляемые списки IP/ASN со стороны утилиты.
 
-### 7.3. Поддержка AmneziaWG (`awg`) для входных туннелей
+### 7.3. Поддержка AmneziaWG (`awg`) для входных туннелей — Реализовано (`v0.6.0`–`v0.7.0`)
 
-Входной слой проектируется сразу с учётом будущего подключения AmneziaWG (независимо от сроков перевода межсерверных туннелей на `awg`).
+Поддерживаются только **AmneziaWG 2.0 и 3.1 (по умолчанию)**; устаревший AWG 1.0 не поддерживается.
 
-- **Модель данных и экспорт:**
-  - В `IngressNode` и таблице `ingress_nodes` сразу заложены `protocol` (`TunnelProtocol.WireGuard` / `AmneziaWg`) и `awg_params_json` (`AwgObfuscationParams`: `Jc`, `Jmin`, `Jmax`, `S1`, `S2`, `H1–H4`, с расширяемостью под поля AWG 1.5/2.0 `S3`, `S4`, `I1–I5` без дополнительных миграций БД).
-  - Поля `Protocol` и `AwgParamsJson` сразу включаются в `WorkspaceExportDto` (`SchemaVersion = 2`) и `WorkspaceTransferService`.
-  - Используются уже существующие в `Server` поля `HasAwg` и `AwgPublicKey` (имя интерфейса `<proto>-in-<N>` вида `awg-in-1`, совместная проверка занятости портов для `wg` и `awg`).
-- **Серверная часть (`scripts/awg-master.sh`):**
-  - Отдельный серверный ключ в `/etc/amnezia/amneziawg/server.key` (`root:root`, `0600`) и конфиги `/etc/amnezia/amneziawg/<iface>.conf`.
-  - Зеркальные команды `awg key-ensure`, `awg ingress-sync`, `awg delete`, `awg status` на базе `awg` / `awg-quick` (`awg syncconf` для обновления пиров без разрыва активных сессий).
-- **Полная совместимость с маршрутизацией Варианта 2Б:**
-  - Для `RoutingPlanner`, `ip rule`, таблиц `190`/`200+`, `nftables` и `awg-routing.service` интерфейс `awg-in-N` является обычным L3-интерфейсом.
-  - Смешанная схема **«AmneziaWG на входе (устройства → S1) + обычный WireGuard между серверами (S1 → S2 → S3)»** работает без каких-либо изменений в слое маршрутизации.
-- **UI и QR-коды:**
-  - В `IngressNodeEditorWindow` при выборе протокола `AmneziaWG` выполняется автогенерация валидных параметров обфускации (`Jc`, `Jmin`, `Jmax`, `S1`, `S2`, `H1–H4`) с возможностью ручной правки.
-  - `ClientConfigBuilder` добавляет параметры обфускации в `[Interface]` и `Server.AwgPublicKey` в `[Peer]`, поэтому стандартные QR-коды в `ClientQrWindow` будут совместимы с официальным приложением AmneziaWG.
+- **Модель данных и экспорт:** `IngressNode.Protocol`, `AwgParamsJson` (`AwgObfuscationParams`: `Version`, `S1–S4`, `H1–H4`, `HeaderProtectionKey`, `RandomTrailers`, `DisableCookies`, `ContentPaddingAddition`, а также клиентский шаблон `Jc`, `Jmin`, `Jmax`, `I1–I5`), `IngressClient.AwgClientOverridesJson` (`AwgClientOverrides`) и `Server.HasAwgQuick` / `AwgPublicKey` — всё сохраняется в SQLite и входит в `WorkspaceExportDto` (`SchemaVersion = 2`).
+- **Серверная часть (`scripts/awg-master.sh`):** отдельный ключ `/etc/amnezia/amneziawg/server.key` (`0600`), команды `awg key-ensure`, `awg ingress-sync`, `awg delete`, `awg status`. Клиентские `Jc`/`Jmin`/`Jmax` и `I1–I5` на сервер входящих узлов не отправляются; live-reload через `awg syncconf` применяется только при неизменной секции `[Interface]`; `awg status --json` определяет заголовок интерфейса по смене имени (из-за доп. колонок обфускации в `awg show all dump`).
+- **Маршрутизация Варианта 2Б:** интерфейс `awg-in-N` работает как обычный L3-интерфейс, включая смешанную схему «AmneziaWG на входе → WireGuard между серверами».
+- **UI, настройки и QR-коды:** блок «Генерация AmneziaWG» в «Настройках», разделение серверных и клиентских параметров в `IngressNodeEditorWindow`, индивидуальное переопределение `Jc`/`Jmin`/`Jmax`/`I1`/`ContentPaddingAddition` в `IngressClientEditorWindow` и сборка `.conf` / QR в `ClientConfigBuilder` (`DisableCookies` на клиент не пишется).
