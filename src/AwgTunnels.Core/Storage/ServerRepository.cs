@@ -56,14 +56,14 @@ public sealed class ServerRepository(AppDatabase db)
                 ssh_host, ssh_port,
                 wg_public_key, awg_public_key,
                 master_version, os_name, kernel_version,
-                has_wg, has_wg_quick, has_awg, has_iperf3, has_nft,
+                has_wg, has_wg_quick, has_awg, has_awg_quick, has_iperf3, has_nft,
                 notes, last_checked_utc, created_utc
             ) VALUES (
                 $id, $slug, $name, $domain, $ipv4, $ipv6,
                 $ssh_host, $ssh_port,
                 $wg_pub, $awg_pub,
                 $master_version, $os_name, $kernel_version,
-                $has_wg, $has_wg_quick, $has_awg, $has_iperf3, $has_nft,
+                $has_wg, $has_wg_quick, $has_awg, $has_awg_quick, $has_iperf3, $has_nft,
                 $notes, $last_checked, $created
             )
             ON CONFLICT(id) DO UPDATE SET
@@ -82,6 +82,7 @@ public sealed class ServerRepository(AppDatabase db)
                 has_wg = excluded.has_wg,
                 has_wg_quick = excluded.has_wg_quick,
                 has_awg = excluded.has_awg,
+                has_awg_quick = excluded.has_awg_quick,
                 has_iperf3 = excluded.has_iperf3,
                 has_nft = excluded.has_nft,
                 notes = excluded.notes,
@@ -104,6 +105,7 @@ public sealed class ServerRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$has_wg", server.HasWg ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_wg_quick", server.HasWgQuick ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_awg", server.HasAwg ? 1 : 0);
+        cmd.Parameters.AddWithValue("$has_awg_quick", server.HasAwgQuick ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_iperf3", server.HasIperf3 ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_nft", server.HasNft ? 1 : 0);
         cmd.Parameters.AddWithValue("$notes", ToDbNull(server.Notes));
@@ -134,9 +136,11 @@ public sealed class ServerRepository(AppDatabase db)
                 has_wg = $has_wg,
                 has_wg_quick = $has_wg_quick,
                 has_awg = $has_awg,
+                has_awg_quick = $has_awg_quick,
                 has_iperf3 = $has_iperf3,
                 has_nft = $has_nft,
                 wg_public_key = COALESCE($wg_pub, wg_public_key),
+                awg_public_key = COALESCE($awg_pub, awg_public_key),
                 last_checked_utc = $checked
             WHERE id = $id;
             """;
@@ -148,9 +152,11 @@ public sealed class ServerRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$has_wg", info.Tools?.Wg == true ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_wg_quick", info.Tools?.WgQuick == true ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_awg", info.Tools?.Awg == true ? 1 : 0);
+        cmd.Parameters.AddWithValue("$has_awg_quick", info.Tools?.AwgQuick == true ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_iperf3", info.Tools?.Iperf3 == true ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_nft", info.Tools?.Nft == true ? 1 : 0);
         cmd.Parameters.AddWithValue("$wg_pub", ToDbNull(info.WgPublicKey));
+        cmd.Parameters.AddWithValue("$awg_pub", ToDbNull(info.AwgPublicKey));
         cmd.Parameters.AddWithValue("$checked", checkedUtc.ToString("O"));
 
         await cmd.ExecuteNonQueryAsync(ct);
@@ -161,6 +167,16 @@ public sealed class ServerRepository(AppDatabase db)
         await using var conn = await db.OpenConnectionAsync(ct);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "UPDATE servers SET wg_public_key = $pub WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id.ToString());
+        cmd.Parameters.AddWithValue("$pub", publicKey);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task UpdateAwgPublicKeyAsync(Guid id, string publicKey, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE servers SET awg_public_key = $pub WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", id.ToString());
         cmd.Parameters.AddWithValue("$pub", publicKey);
         await cmd.ExecuteNonQueryAsync(ct);
@@ -184,6 +200,7 @@ public sealed class ServerRepository(AppDatabase db)
         HasWg = r.GetInt32(r.GetOrdinal("has_wg")) != 0,
         HasWgQuick = r.GetInt32(r.GetOrdinal("has_wg_quick")) != 0,
         HasAwg = r.GetInt32(r.GetOrdinal("has_awg")) != 0,
+        HasAwgQuick = r.GetInt32(r.GetOrdinal("has_awg_quick")) != 0,
         HasIperf3 = r.GetInt32(r.GetOrdinal("has_iperf3")) != 0,
         HasNft = r.GetInt32(r.GetOrdinal("has_nft")) != 0,
         Notes = GetNullableString(r, "notes"),

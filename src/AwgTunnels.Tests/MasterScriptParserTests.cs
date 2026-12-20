@@ -163,4 +163,25 @@ public sealed class MasterScriptParserTests
         var routeClear = MasterScriptParser.ParseRouteClear("""{"ok":true,"cleared":true}""");
         Assert.True(routeClear.Cleared);
     }
+
+    [Fact]
+    public void ParseV060AwgResponses_ParsesAwgInfoAndStatus()
+    {
+        var info = MasterScriptParser.ParseInfo(
+            """{"ok":true,"version":"0.6.0","hostname":"s1","os":"Ubuntu 24.04","kernel":"6.8","tools":{"wg":true,"wg_quick":true,"awg":true,"awg_quick":true,"iperf3":true,"nft":true,"ip":true},"wg_public_key":"wgk=","awg_public_key":"awgk=","awg_version":"amneziawg-tools v3.1","default_wan_v4":"eth0","default_wan_v6":null}""");
+        Assert.True(info.Ok);
+        Assert.True(info.Tools!.Awg);
+        Assert.True(info.Tools.AwgQuick);
+        Assert.Equal("awgk=", info.AwgPublicKey);
+        Assert.Equal("amneziawg-tools v3.1", info.AwgVersion);
+
+        var awgStatus = MasterScriptParser.ParseAwgStatus(
+            """{"ok":true,"awg_installed":true,"interfaces":[{"iface":"awg-in-1","public_key":"awgk=","listen_port":51855,"peers":[{"public_key":"cliPub=","endpoint":"1.2.3.4:55555","allowed_ips":"10.210.1.2/32,fd42::2/128","latest_handshake_unix":1766090000,"rx_bytes":512,"tx_bytes":1024,"keepalive":0}]}]}""");
+        Assert.True(awgStatus.Ok);
+        Assert.True(awgStatus.AwgInstalled);
+        Assert.Single(awgStatus.Interfaces);
+        Assert.Equal("awg-in-1", awgStatus.Interfaces[0].InterfaceName);
+        Assert.Single(awgStatus.Interfaces[0].Peers);
+        Assert.Equal(512, awgStatus.Interfaces[0].Peers[0].RxBytes);
+    }
 }

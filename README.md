@@ -13,12 +13,12 @@ awg-tunnels/
 │   └── ingress-and-routing-plan.md # Ingress nodes & L3 PBR routing architecture/checklist
 ├── scripts/
 │   ├── init.sh             # Server bootstrap script (run once as root)
-│   └── awg-master.sh       # Master script installed to /usr/local/sbin/awg-master (v0.5.0)
+│   └── awg-master.sh       # Master script installed to /usr/local/sbin/awg-master (v0.6.0)
 └── src/
     ├── AwgTunnels.sln      # .NET 10 (LTS) solution
     ├── AwgTunnels.Core/    # Models, SQLite storage, JSON v2 import/export, allocators, X25519 keygen,
     │                       # SSH.NET pool, ingress & L3 PBR routing orchestrators
-    ├── AwgTunnels.UI/      # Avalonia UI desktop client (servers, WG tunnels, ingress clients + QR codes,
+    ├── AwgTunnels.UI/      # Avalonia UI desktop client (servers, WG tunnels, WG/AWG ingress clients + QR codes,
     │                       # L3 PBR route chains, topology graph, iperf3 benchmarks)
     └── AwgTunnels.Tests/   # xUnit tests for parser, X25519, allocators, planner, layout, storage & orchestrators
 ```

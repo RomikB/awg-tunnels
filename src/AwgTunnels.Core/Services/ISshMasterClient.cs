@@ -14,6 +14,10 @@ public interface ISshMasterClient
     Task<WgIngressSyncResult> SyncWgIngressAsync(Server server, AppSettings settings, WgIngressSyncRequest request, CancellationToken ct = default);
     Task<WgDeleteResult> DeleteWgInterfaceAsync(Server server, AppSettings settings, string interfaceName, CancellationToken ct = default);
     Task<WgStatusResult> GetWgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default);
+    Task<WgKeyEnsureResult> EnsureAwgKeyAsync(Server server, AppSettings settings, CancellationToken ct = default);
+    Task<WgIngressSyncResult> SyncAwgIngressAsync(Server server, AppSettings settings, WgIngressSyncRequest request, CancellationToken ct = default);
+    Task<WgDeleteResult> DeleteAwgInterfaceAsync(Server server, AppSettings settings, string interfaceName, CancellationToken ct = default);
+    Task<AwgStatusResult> GetAwgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default);
     Task<RouteSyncResult> SyncRoutesAsync(Server server, AppSettings settings, string manifest, CancellationToken ct = default);
     Task<RouteStatusResult> GetRouteStatusAsync(Server server, AppSettings settings, CancellationToken ct = default);
     Task<RouteClearResult> ClearRoutesAsync(Server server, AppSettings settings, CancellationToken ct = default);

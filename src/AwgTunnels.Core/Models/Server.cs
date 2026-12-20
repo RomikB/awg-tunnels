@@ -18,6 +18,7 @@ public sealed class Server
     public bool HasWg { get; set; }
     public bool HasWgQuick { get; set; }
     public bool HasAwg { get; set; }
+    public bool HasAwgQuick { get; set; }
     public bool HasIperf3 { get; set; }
     public bool HasNft { get; set; }
     public string? Notes { get; set; }
@@ -57,6 +58,7 @@ public sealed class Server
         HasWg = HasWg,
         HasWgQuick = HasWgQuick,
         HasAwg = HasAwg,
+        HasAwgQuick = HasAwgQuick,
         HasIperf3 = HasIperf3,
         HasNft = HasNft,
         Notes = Notes,

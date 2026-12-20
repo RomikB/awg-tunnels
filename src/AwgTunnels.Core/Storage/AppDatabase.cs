@@ -65,6 +65,7 @@ public sealed class AppDatabase
                 has_wg INTEGER NOT NULL DEFAULT 0,
                 has_wg_quick INTEGER NOT NULL DEFAULT 0,
                 has_awg INTEGER NOT NULL DEFAULT 0,
+                has_awg_quick INTEGER NOT NULL DEFAULT 0,
                 has_iperf3 INTEGER NOT NULL DEFAULT 0,
                 has_nft INTEGER NOT NULL DEFAULT 0,
                 notes TEXT NULL,
@@ -188,6 +189,7 @@ public sealed class AppDatabase
             """;
         await cmd.ExecuteNonQueryAsync(ct);
 
+        await EnsureColumnExistsAsync(conn, "servers", "has_awg_quick", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "servers", "has_nft", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "is_transit", "INTEGER NOT NULL DEFAULT 0", ct);
     }

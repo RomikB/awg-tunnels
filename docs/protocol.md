@@ -17,7 +17,7 @@ Contract between the desktop client (`AwgTunnels.Core` / `AwgTunnels.UI`) and th
 
 ---
 
-## Commands (Implemented in `0.5.0`)
+## Commands (Implemented in `0.6.0`)
 
 ### `--version` / `-v`
 Prints `awg-master <version>`.
@@ -31,19 +31,22 @@ Collects host metadata, installed tool availability, and the server's WireGuard 
 ```json
 {
   "ok": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "hostname": "de1",
   "os": "Ubuntu 24.04.5 LTS",
   "kernel": "6.8.0-45-generic",
   "tools": {
     "wg": true,
     "wg_quick": true,
-    "awg": false,
+    "awg": true,
+    "awg_quick": true,
     "iperf3": false,
     "nft": true,
     "ip": true
   },
   "wg_public_key": "xK9a...=",
+  "awg_public_key": "zP2m...=",
+  "awg_version": "amneziawg-tools v3.1...",
   "default_wan_v4": "eth0",
   "default_wan_v6": "eth0"
 }
@@ -247,13 +250,40 @@ Runs `iperf3 -c ... -J` bound to the local tunnel IP and prints the native `iper
 
 ---
 
-## Planned Commands (Stage 3)
+## AmneziaWG Ingress Commands (Implemented in `0.6.0`)
 
-### Stage 3: AmneziaWG Tunnels
-- `awg key-ensure --json`
+### `awg key-ensure --json`
+Ensures the server has a single shared AmneziaWG private key at `/etc/amnezia/amneziawg/server.key` (`root:root`, mode `0600`) and matching public key at `/etc/amnezia/amneziawg/server.pub` (`0644`). The private key never leaves the server.
+
+### `awg ingress-sync --iface <name> --ipv4 <gw/24> --ipv6 <gw/64> --listen-port <port> --jc <n> --jmin <n> --jmax <n> --s1 <n> --s2 <n> --s3 <n> --s4 <n> --h1 <val|min-max> --h2 <val|min-max> --h3 <val|min-max> --h4 <val|min-max> [--header-protection-key <b64>] [--peers-b64 <b64>|--peers-stdin] --json`
+Creates or updates an ingress **AmneziaWG 2.0 / 3.1** hub interface (`/etc/amnezia/amneziawg/<iface>.conf`, `0600`). Legacy AWG 1.0 is not supported (`S3`/`S4` are required). Validates obfuscation parameters (`1 <= Jc <= 128`, `1 <= Jmin < Jmax <= 1280`, `0 <= S1,S3 <= 1132`, `0 <= S2,S4 <= 1188`, `S1 + 56 != S2`, pairwise disjoint `H1..H4` values or `min-max` ranges). When `--header-protection-key` is provided (AWG 3.1), `S1..S4` must be `>= 12` and `H1..H4` may be `>= 1` (recommended `1, 2, 3, 4`). Otherwise (AWG 2.0), `H1..H4` must be `>= 5`. If the interface is already up and its entire `[Interface]` section matches unchanged, peers are applied live via `awg syncconf` (`"reloaded_live": true`); otherwise `awg-quick down/up` is run.
+
+### `awg delete --iface <name> --json`
+Idempotently stops `awg-quick down <iface>`, deletes the link if present, disables `awg-quick@<iface>`, and removes `/etc/amnezia/amneziawg/<iface>.conf`.
+
+### `awg status --json`
+Parses `awg show all dump` into JSON **without** exposing private keys.
+
+```json
+{
+  "ok": true,
+  "awg_installed": true,
+  "interfaces": [
+    {
+      "iface": "awg-in-1",
+      "public_key": "zP2m...=",
+      "listen_port": 51855,
+      "peers": []
+    }
+  ]
+}
+```
+
+---
+
+## Planned Commands (Inter-server AmneziaWG Tunnels)
+
 - `awg create ... --jc <n> --jmin <n> --jmax <n> --s1 <n> --s2 <n> --h1 <n> --h2 <n> --h3 <n> --h4 <n> --json`
-- `awg delete --iface <name> --json`
-- `awg status --json`
 
 ---
 

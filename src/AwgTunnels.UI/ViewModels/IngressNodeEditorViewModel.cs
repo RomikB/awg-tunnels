@@ -14,6 +14,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     private readonly IngressOrchestrator _orchestrator;
     private readonly IngressNode? _editingOriginal;
     private IngressNode? _draft;
+    private bool _suppressAwgRegen;
 
     public bool IsNew => _editingOriginal is null;
     public bool CanSelectServer => IsNew;
@@ -23,6 +24,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     public ObservableCollection<Server> AvailableServers { get; } = [];
 
     [ObservableProperty] private Server? _selectedServer;
+    [ObservableProperty] private int _protocolIndex; // 0: WireGuard, 1: AmneziaWG
     [ObservableProperty] private string _interfaceName = string.Empty;
     [ObservableProperty] private int _endpointFamilyIndex; // 0: IPv4, 1: IPv6, 2: Domain
     [ObservableProperty] private int _listenPort = 51850;
@@ -37,6 +39,24 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     [ObservableProperty] private string _validationMessage = string.Empty;
     [ObservableProperty] private bool _isSaving;
 
+    // AmneziaWG 2.0 / 3.1 obfuscation parameters
+    [ObservableProperty] private int _awgVersionIndex; // 0: 3.1 (default), 1: 2.0
+    [ObservableProperty] private int _awgJc = 4;
+    [ObservableProperty] private int _awgJmin = 40;
+    [ObservableProperty] private int _awgJmax = 180;
+    [ObservableProperty] private int _awgS1 = 30;
+    [ObservableProperty] private int _awgS2 = 45;
+    [ObservableProperty] private int _awgS3 = 25;
+    [ObservableProperty] private int _awgS4 = 16;
+    [ObservableProperty] private string _awgH1 = "1";
+    [ObservableProperty] private string _awgH2 = "2";
+    [ObservableProperty] private string _awgH3 = "3";
+    [ObservableProperty] private string _awgH4 = "4";
+    [ObservableProperty] private string _awgHeaderProtectionKey = string.Empty;
+    [ObservableProperty] private string _awgI1 = string.Empty;
+
+    public bool IsAmneziaWg => ProtocolIndex == 1;
+    public bool IsAwg31 => IsAmneziaWg && AwgVersionIndex == 0;
     public bool HasValidationMessage => !string.IsNullOrWhiteSpace(ValidationMessage);
     public event Action<IngressNode?>? CloseRequested;
 
@@ -61,6 +81,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
         {
             _draft = editingNode.Clone();
             SelectedServer = AvailableServers.FirstOrDefault(s => s.Id == editingNode.ServerId);
+            ProtocolIndex = editingNode.Protocol == TunnelProtocol.AmneziaWg ? 1 : 0;
             InterfaceName = editingNode.InterfaceName;
             EndpointFamilyIndex = (int)editingNode.EndpointFamily;
             ListenPort = editingNode.ListenPort;
@@ -71,16 +92,67 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             Comment = editingNode.Comment ?? string.Empty;
             Ipv4SubnetPreview = $"{editingNode.Ipv4Subnet} (шлюз {editingNode.Ipv4Gateway})";
             Ipv6SubnetPreview = $"{editingNode.Ipv6Subnet} (шлюз {editingNode.Ipv6Gateway})";
+
+            var existingAwg = AwgObfuscationParams.TryParse(editingNode.AwgParamsJson);
+            _suppressAwgRegen = true;
+            try
+            {
+                LoadAwgParams(existingAwg ?? AwgObfuscationParams.GenerateRandom(settings.DefaultAwgVersion, settings));
+            }
+            finally
+            {
+                _suppressAwgRegen = false;
+            }
             UpdateEndpointPreview();
         }
         else
         {
             DnsV4 = settings.DefaultClientDnsV4;
             DnsV6 = settings.DefaultClientDnsV6;
+            _suppressAwgRegen = true;
+            try
+            {
+                AwgVersionIndex = settings.DefaultAwgVersion == AwgVersion.V2_0 ? 1 : 0;
+                LoadAwgParams(AwgObfuscationParams.GenerateRandom(settings.DefaultAwgVersion, settings));
+            }
+            finally
+            {
+                _suppressAwgRegen = false;
+            }
             SelectedServer = AvailableServers.FirstOrDefault();
             RebuildDraftForNewServer();
         }
     }
+
+    partial void OnProtocolIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsAmneziaWg));
+        OnPropertyChanged(nameof(IsAwg31));
+        if (IsNew && SelectedServer is not null)
+        {
+            var usedIfaces = _existingNodes
+                .Where(n => n.ServerId == SelectedServer.Id)
+                .Select(n => n.InterfaceName)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            InterfaceName = IngressAllocator.GenerateInterfaceName(CurrentProtocol, usedIfaces);
+            if (IsAmneziaWg)
+            {
+                if (string.IsNullOrWhiteSpace(MtuText) && _settings.DefaultAwgMtu.HasValue)
+                    MtuText = _settings.DefaultAwgMtu.Value.ToString();
+                LoadAwgParams(AwgObfuscationParams.GenerateRandom(CurrentAwgVersion, _settings));
+            }
+        }
+    }
+
+    partial void OnAwgVersionIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsAwg31));
+        if (!_suppressAwgRegen)
+            LoadAwgParams(AwgObfuscationParams.GenerateRandom(CurrentAwgVersion, _settings));
+    }
+
+    private TunnelProtocol CurrentProtocol => ProtocolIndex == 1 ? TunnelProtocol.AmneziaWg : TunnelProtocol.WireGuard;
+    private AwgVersion CurrentAwgVersion => AwgVersionIndex == 1 ? AwgVersion.V2_0 : AwgVersion.V3_1;
 
     partial void OnSelectedServerChanged(Server? value)
     {
@@ -114,7 +186,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
         {
             _draft = IngressOrchestrator.BuildNodeDraft(
                 SelectedServer,
-                TunnelProtocol.WireGuard,
+                CurrentProtocol,
                 CurrentEndpointFamily,
                 _settings,
                 _existingTunnels,
@@ -167,6 +239,58 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void RandomizeAwgParams()
+    {
+        LoadAwgParams(AwgObfuscationParams.GenerateRandom(CurrentAwgVersion, _settings));
+        ValidationMessage = string.Empty;
+    }
+
+    [RelayCommand]
+    private void RegenerateHeaderKey()
+    {
+        AwgHeaderProtectionKey = AwgObfuscationParams.GenerateHeaderProtectionKey();
+        ValidationMessage = string.Empty;
+    }
+
+    [RelayCommand]
+    private void SetI1Preset(string preset)
+    {
+        AwgI1 = preset switch
+        {
+            "QUIC" => AwgObfuscationParams.PresetQuicI1,
+            "DNS" => AwgObfuscationParams.PresetDnsI1,
+            _ => string.Empty
+        };
+    }
+
+    private void LoadAwgParams(AwgObfuscationParams p)
+    {
+        var prev = _suppressAwgRegen;
+        _suppressAwgRegen = true;
+        try
+        {
+            AwgVersionIndex = p.Version == AwgVersion.V2_0 ? 1 : 0;
+            AwgJc = p.Jc;
+            AwgJmin = p.Jmin;
+            AwgJmax = p.Jmax;
+            AwgS1 = p.S1;
+            AwgS2 = p.S2;
+            AwgS3 = p.S3;
+            AwgS4 = p.S4;
+            AwgH1 = p.H1;
+            AwgH2 = p.H2;
+            AwgH3 = p.H3;
+            AwgH4 = p.H4;
+            AwgHeaderProtectionKey = p.HeaderProtectionKey ?? string.Empty;
+            AwgI1 = p.I1 ?? string.Empty;
+        }
+        finally
+        {
+            _suppressAwgRegen = prev;
+        }
+    }
+
+    [RelayCommand]
     private async Task SaveAsync()
     {
         ValidationMessage = string.Empty;
@@ -212,7 +336,40 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             return;
         }
 
+        string? awgParamsJson = null;
+        if (CurrentProtocol == TunnelProtocol.AmneziaWg)
+        {
+            var awg = new AwgObfuscationParams
+            {
+                Version = CurrentAwgVersion,
+                Jc = AwgJc,
+                Jmin = AwgJmin,
+                Jmax = AwgJmax,
+                S1 = AwgS1,
+                S2 = AwgS2,
+                S3 = AwgS3,
+                S4 = AwgS4,
+                H1 = AwgH1.Trim(),
+                H2 = AwgH2.Trim(),
+                H3 = AwgH3.Trim(),
+                H4 = AwgH4.Trim(),
+                HeaderProtectionKey = CurrentAwgVersion == AwgVersion.V3_1
+                    ? (string.IsNullOrWhiteSpace(AwgHeaderProtectionKey) ? null : AwgHeaderProtectionKey.Trim())
+                    : null,
+                I1 = string.IsNullOrWhiteSpace(AwgI1) ? null : AwgI1.Trim()
+            };
+            var awgErrors = awg.Validate();
+            if (awgErrors.Count > 0)
+            {
+                ValidationMessage = string.Join(" ", awgErrors);
+                return;
+            }
+            awgParamsJson = awg.ToJson();
+        }
+
         _draft.InterfaceName = iface;
+        _draft.Protocol = CurrentProtocol;
+        _draft.AwgParamsJson = awgParamsJson;
         _draft.EndpointFamily = CurrentEndpointFamily;
         _draft.ListenPort = ListenPort;
         _draft.DnsV4 = DnsV4.Trim();

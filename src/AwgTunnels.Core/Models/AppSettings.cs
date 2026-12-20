@@ -21,6 +21,21 @@ public sealed class AppSettings
     public int PortRangeEnd { get; set; } = 52820;
     public string ThemeVariant { get; set; } = "Dark";
 
+    // AmneziaWG generation defaults (new ingress nodes; minimum supported version is 2.0)
+    public AwgVersion DefaultAwgVersion { get; set; } = AwgVersion.V3_1;
+    public int AwgJcMin { get; set; } = 3;
+    public int AwgJcMax { get; set; } = 6;
+    public int AwgJminMin { get; set; } = 40;
+    public int AwgJminMax { get; set; } = 80;
+    public int AwgJmaxMin { get; set; } = 120;
+    public int AwgJmaxMax { get; set; } = 300;
+    public int AwgSPaddingMin { get; set; } = 15;
+    public int AwgSPaddingMax { get; set; } = 64;
+    public int AwgS4Min { get; set; } = 12;
+    public int AwgS4Max { get; set; } = 28;
+    public int? DefaultAwgMtu { get; set; } = 1360;
+    public string? AwgDefaultI1 { get; set; }
+
     public AppSettings Clone() => new()
     {
         SshUsername = SshUsername,
@@ -35,7 +50,20 @@ public sealed class AppSettings
         DefaultClientDnsV6 = DefaultClientDnsV6,
         PortRangeStart = PortRangeStart,
         PortRangeEnd = PortRangeEnd,
-        ThemeVariant = ThemeVariant
+        ThemeVariant = ThemeVariant,
+        DefaultAwgVersion = DefaultAwgVersion,
+        AwgJcMin = AwgJcMin,
+        AwgJcMax = AwgJcMax,
+        AwgJminMin = AwgJminMin,
+        AwgJminMax = AwgJminMax,
+        AwgJmaxMin = AwgJmaxMin,
+        AwgJmaxMax = AwgJmaxMax,
+        AwgSPaddingMin = AwgSPaddingMin,
+        AwgSPaddingMax = AwgSPaddingMax,
+        AwgS4Min = AwgS4Min,
+        AwgS4Max = AwgS4Max,
+        DefaultAwgMtu = DefaultAwgMtu,
+        AwgDefaultI1 = AwgDefaultI1
     };
 
     public static string GenerateRandomUlaPrefix()

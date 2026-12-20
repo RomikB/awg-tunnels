@@ -34,6 +34,9 @@ public static class MasterScriptParser
     public static WgStatusResult ParseWgStatus(string output) =>
         Deserialize<WgStatusResult>(output, "wg status");
 
+    public static AwgStatusResult ParseAwgStatus(string output) =>
+        Deserialize<AwgStatusResult>(output, "awg status");
+
     public static RouteSyncResult ParseRouteSync(string output) =>
         Deserialize<RouteSyncResult>(output, "route sync");
 

@@ -180,6 +180,90 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         return result;
     }
 
+    public async Task<WgKeyEnsureResult> EnsureAwgKeyAsync(Server server, AppSettings settings, CancellationToken ct = default)
+    {
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, "awg key-ensure --json", ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgKeyEnsure(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"awg key-ensure failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<WgIngressSyncResult> SyncAwgIngressAsync(
+        Server server,
+        AppSettings settings,
+        WgIngressSyncRequest request,
+        CancellationToken ct = default)
+    {
+        var awg = request.AwgParams
+            ?? throw new InvalidOperationException("Параметры обфускации AmneziaWG не заданы.");
+        var validationErrors = awg.Validate();
+        if (validationErrors.Count > 0)
+            throw new InvalidOperationException(string.Join(" ", validationErrors));
+
+        var peersText = BuildIngressPeersPayload(request.Peers);
+        var peersB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(peersText));
+
+        var args = new StringBuilder("awg ingress-sync");
+        args.Append(" --iface ").Append(ShellQuote(request.InterfaceName));
+        args.Append(" --ipv4 ").Append(ShellQuote(request.GatewayIpv4Cidr));
+        args.Append(" --ipv6 ").Append(ShellQuote(request.GatewayIpv6Cidr));
+        args.Append(" --listen-port ").Append(request.ListenPort);
+        args.Append(" --jc ").Append(awg.Jc);
+        args.Append(" --jmin ").Append(awg.Jmin);
+        args.Append(" --jmax ").Append(awg.Jmax);
+        args.Append(" --s1 ").Append(awg.S1);
+        args.Append(" --s2 ").Append(awg.S2);
+        args.Append(" --s3 ").Append(awg.S3);
+        args.Append(" --s4 ").Append(awg.S4);
+        args.Append(" --h1 ").Append(ShellQuote(awg.H1.Trim()));
+        args.Append(" --h2 ").Append(ShellQuote(awg.H2.Trim()));
+        args.Append(" --h3 ").Append(ShellQuote(awg.H3.Trim()));
+        args.Append(" --h4 ").Append(ShellQuote(awg.H4.Trim()));
+        if (awg.Version == AwgVersion.V3_1 && !string.IsNullOrWhiteSpace(awg.HeaderProtectionKey))
+            args.Append(" --header-protection-key ").Append(ShellQuote(awg.HeaderProtectionKey.Trim()));
+        if (!string.IsNullOrEmpty(peersB64))
+            args.Append(" --peers-b64 ").Append(ShellQuote(peersB64));
+        args.Append(" --json");
+
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args.ToString(), ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgIngressSync(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"awg ingress-sync failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<WgDeleteResult> DeleteAwgInterfaceAsync(
+        Server server,
+        AppSettings settings,
+        string interfaceName,
+        CancellationToken ct = default)
+    {
+        var args = $"awg delete --iface {ShellQuote(interfaceName)} --json";
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args, ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgDelete(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"awg delete failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<AwgStatusResult> GetAwgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default)
+    {
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, "awg status --json", ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseAwgStatus(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"awg status failed (exit {exitCode}).");
+        return result;
+    }
+
     public async Task<RouteSyncResult> SyncRoutesAsync(
         Server server,
         AppSettings settings,

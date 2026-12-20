@@ -55,7 +55,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly List<IngressClient> _allIngressClients = [];
     private readonly List<RouteChain> _allRouteChains = [];
     private readonly List<BenchmarkRunItemViewModel> _allBenchmarks = [];
-    private readonly Dictionary<Guid, WgStatusResult> _lastWgStatusByServer = [];
+    private readonly Dictionary<Guid, Dictionary<string, WgInterfaceStatus>> _lastIngressIfacesByServer = [];
     private readonly HashSet<Guid> _pendingClearServerIds = [];
     private CancellationTokenSource? _benchmarkCts;
     private bool _isFiltering;
@@ -88,6 +88,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private int _portRangeEnd = 52820;
     [ObservableProperty] private int _themeIndex;
     [ObservableProperty] private bool _includeSecretsInExport;
+
+    // AmneziaWG generation settings
+    [ObservableProperty] private int _defaultAwgVersionIndex; // 0: 3.1 (default), 1: 2.0
+    [ObservableProperty] private int _awgJcMin = 3;
+    [ObservableProperty] private int _awgJcMax = 6;
+    [ObservableProperty] private int _awgJminMin = 40;
+    [ObservableProperty] private int _awgJminMax = 80;
+    [ObservableProperty] private int _awgJmaxMin = 120;
+    [ObservableProperty] private int _awgJmaxMax = 300;
+    [ObservableProperty] private int _awgSPaddingMin = 15;
+    [ObservableProperty] private int _awgSPaddingMax = 64;
+    [ObservableProperty] private int _awgS4Min = 12;
+    [ObservableProperty] private int _awgS4Max = 28;
+    [ObservableProperty] private string _defaultAwgMtuText = "1360";
+    [ObservableProperty] private string _awgDefaultI1 = string.Empty;
 
     // Ingress & Clients (Phase 3)
     [ObservableProperty] private IngressNodeItemViewModel? _selectedIngressNode;
@@ -519,7 +534,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _allIngressNodes.RemoveAll(n => removedNodeIds.Contains(n.Id));
             _allIngressClients.RemoveAll(c => removedNodeIds.Contains(c.IngressNodeId));
             _allRouteChains.RemoveAll(rc => removedNodeIds.Contains(rc.IngressNodeId));
-            _lastWgStatusByServer.Remove(item.Id);
+            _lastIngressIfacesByServer.Remove(item.Id);
             ApplyFilter();
             RefreshIngressServerFilterOptions();
             ApplyIngressFilter();
@@ -567,10 +582,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             item.Model.HasWg = info.Tools?.Wg == true;
             item.Model.HasWgQuick = info.Tools?.WgQuick == true;
             item.Model.HasAwg = info.Tools?.Awg == true;
+            item.Model.HasAwgQuick = info.Tools?.AwgQuick == true;
             item.Model.HasIperf3 = info.Tools?.Iperf3 == true;
             item.Model.HasNft = info.Tools?.Nft == true;
             if (!string.IsNullOrWhiteSpace(info.WgPublicKey))
                 item.Model.WgPublicKey = info.WgPublicKey;
+            if (!string.IsNullOrWhiteSpace(info.AwgPublicKey))
+                item.Model.AwgPublicKey = info.AwgPublicKey;
             item.Model.LastCheckedUtc = now;
 
             item.RefreshFromModel(settings.SshUsername);
@@ -1171,6 +1189,17 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private void ClearLogs() => CommandLogs.Clear();
 
+    [RelayCommand]
+    private void SetDefaultAwgI1Preset(string preset)
+    {
+        AwgDefaultI1 = preset switch
+        {
+            "QUIC" => AwgObfuscationParams.PresetQuicI1,
+            "DNS" => AwgObfuscationParams.PresetDnsI1,
+            _ => string.Empty
+        };
+    }
+
     private AppSettings BuildCurrentSettings() => new()
     {
         SshUsername = SshUsername.Trim(),
@@ -1185,7 +1214,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         DefaultClientDnsV6 = DefaultClientDnsV6.Trim(),
         PortRangeStart = PortRangeStart,
         PortRangeEnd = PortRangeEnd,
-        ThemeVariant = ThemeIndex == 1 ? "Light" : "Dark"
+        ThemeVariant = ThemeIndex == 1 ? "Light" : "Dark",
+        DefaultAwgVersion = DefaultAwgVersionIndex == 1 ? AwgVersion.V2_0 : AwgVersion.V3_1,
+        AwgJcMin = Math.Clamp(AwgJcMin, 1, 128),
+        AwgJcMax = Math.Clamp(Math.Max(AwgJcMin, AwgJcMax), 1, 128),
+        AwgJminMin = Math.Clamp(AwgJminMin, 1, 1278),
+        AwgJminMax = Math.Clamp(Math.Max(AwgJminMin, AwgJminMax), 1, 1278),
+        AwgJmaxMin = Math.Clamp(AwgJmaxMin, 2, 1280),
+        AwgJmaxMax = Math.Clamp(Math.Max(AwgJmaxMin, AwgJmaxMax), 2, 1280),
+        AwgSPaddingMin = Math.Clamp(AwgSPaddingMin, 0, 1132),
+        AwgSPaddingMax = Math.Clamp(Math.Max(AwgSPaddingMin, AwgSPaddingMax), 0, 1132),
+        AwgS4Min = Math.Clamp(AwgS4Min, 0, 1188),
+        AwgS4Max = Math.Clamp(Math.Max(AwgS4Min, AwgS4Max), 0, 1188),
+        DefaultAwgMtu = int.TryParse(DefaultAwgMtuText.Trim(), out var mtu) && mtu is >= 1200 and <= 1500 ? mtu : null,
+        AwgDefaultI1 = string.IsNullOrWhiteSpace(AwgDefaultI1) ? null : AwgDefaultI1.Trim()
     };
 
     private void LoadSettingsToVm(AppSettings s)
@@ -1204,6 +1246,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         PortRangeStart = s.PortRangeStart;
         PortRangeEnd = s.PortRangeEnd;
         ThemeIndex = string.Equals(s.ThemeVariant, "Light", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        DefaultAwgVersionIndex = s.DefaultAwgVersion == AwgVersion.V2_0 ? 1 : 0;
+        AwgJcMin = s.AwgJcMin;
+        AwgJcMax = s.AwgJcMax;
+        AwgJminMin = s.AwgJminMin;
+        AwgJminMax = s.AwgJminMax;
+        AwgJmaxMin = s.AwgJmaxMin;
+        AwgJmaxMax = s.AwgJmaxMax;
+        AwgSPaddingMin = s.AwgSPaddingMin;
+        AwgSPaddingMax = s.AwgSPaddingMax;
+        AwgS4Min = s.AwgS4Min;
+        AwgS4Max = s.AwgS4Max;
+        DefaultAwgMtuText = s.DefaultAwgMtu?.ToString() ?? string.Empty;
+        AwgDefaultI1 = s.AwgDefaultI1 ?? string.Empty;
         RefreshPublicKeyPreview();
     }
 
@@ -1426,11 +1481,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             var settings = BuildCurrentSettings();
             var res = await _ingressOrchestrator.SyncNodeAsync(item.Model, server, settings);
-            var wgStatus = await _sshClient.GetWgStatusAsync(server, settings);
-            _lastWgStatusByServer[server.Id] = wgStatus;
-            ApplyWgStatusToIngressServer(server.Id, wgStatus);
+            var isAwg = item.Model.Protocol == TunnelProtocol.AmneziaWg;
+            List<WgInterfaceStatus> fetched = isAwg
+                ? (await _sshClient.GetAwgStatusAsync(server, settings)).Interfaces
+                : (await _sshClient.GetWgStatusAsync(server, settings)).Interfaces;
 
-            var mode = res?.ReloadedLive == true ? "live syncconf" : "wg-quick";
+            MergeIngressIfaces(server.Id, fetched, isAwg);
+            ApplyCachedIfacesToIngressServer(server.Id);
+
+            var mode = res?.ReloadedLive == true ? "live syncconf" : (isAwg ? "awg-quick" : "wg-quick");
             StatusBanner = item.Model.IsEnabled
                 ? $"[{server.Slug}] Узел '{item.InterfaceName}' синхронизирован ({mode}, устройств: {res?.PeerCount ?? 0})."
                 : $"[{server.Slug}] Узел '{item.InterfaceName}' отключён.";
@@ -1500,9 +1559,18 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
                 try
                 {
-                    var wgStatus = await _sshClient.GetWgStatusAsync(server, settings);
-                    _lastWgStatusByServer[sid] = wgStatus;
-                    ApplyWgStatusToIngressServer(sid, wgStatus);
+                    var serverNodes = _allIngressNodes.Where(n => n.ServerId == sid).ToList();
+                    if (serverNodes.Any(n => n.Model.Protocol == TunnelProtocol.WireGuard))
+                    {
+                        var wgStatus = await _sshClient.GetWgStatusAsync(server, settings);
+                        MergeIngressIfaces(sid, wgStatus.Interfaces, isAwg: false);
+                    }
+                    if (serverNodes.Any(n => n.Model.Protocol == TunnelProtocol.AmneziaWg))
+                    {
+                        var awgStatus = await _sshClient.GetAwgStatusAsync(server, settings);
+                        MergeIngressIfaces(sid, awgStatus.Interfaces, isAwg: true);
+                    }
+                    ApplyCachedIfacesToIngressServer(sid);
                     okCount++;
                 }
                 catch (Exception ex)
@@ -1707,8 +1775,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             .ToList();
 
         WgInterfaceStatus? ifaceStatus = null;
-        if (_lastWgStatusByServer.TryGetValue(node.ServerId, out var wgStatus))
-            ifaceStatus = wgStatus.Interfaces.FirstOrDefault(i => string.Equals(i.InterfaceName, node.InterfaceName, StringComparison.OrdinalIgnoreCase));
+        if (_lastIngressIfacesByServer.TryGetValue(node.ServerId, out var ifaces))
+            ifaces.TryGetValue(node.InterfaceName, out ifaceStatus);
 
         foreach (var c in clients)
         {
@@ -1732,12 +1800,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
         node.UpdateClientsCount(total, active);
     }
 
-    private void ApplyWgStatusToIngressServer(Guid serverId, WgStatusResult wgStatus)
+    private void MergeIngressIfaces(Guid serverId, IReadOnlyList<WgInterfaceStatus> fetched, bool isAwg)
     {
+        if (!_lastIngressIfacesByServer.TryGetValue(serverId, out var map))
+        {
+            map = new Dictionary<string, WgInterfaceStatus>(StringComparer.OrdinalIgnoreCase);
+            _lastIngressIfacesByServer[serverId] = map;
+        }
+
+        var targetProtocol = isAwg ? TunnelProtocol.AmneziaWg : TunnelProtocol.WireGuard;
+        foreach (var node in _allIngressNodes.Where(n => n.ServerId == serverId && n.Model.Protocol == targetProtocol))
+            map.Remove(node.InterfaceName);
+
+        foreach (var iface in fetched)
+            map[iface.InterfaceName] = iface;
+    }
+
+    private void ApplyCachedIfacesToIngressServer(Guid serverId)
+    {
+        _lastIngressIfacesByServer.TryGetValue(serverId, out var map);
         foreach (var node in _allIngressNodes.Where(n => n.ServerId == serverId))
         {
-            var ifaceStatus = wgStatus.Interfaces.FirstOrDefault(i =>
-                string.Equals(i.InterfaceName, node.InterfaceName, StringComparison.OrdinalIgnoreCase));
+            WgInterfaceStatus? ifaceStatus = null;
+            map?.TryGetValue(node.InterfaceName, out ifaceStatus);
             var total = _allIngressClients.Count(c => c.IngressNodeId == node.Id);
             var active = _allIngressClients.Count(c => c.IngressNodeId == node.Id && c.IsEnabled);
             node.ApplyLiveStatus(ifaceStatus, total, active);

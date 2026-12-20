@@ -4,7 +4,7 @@
 
 ## О проекте
 
-`awg-tunnels` — кроссплатформенная десктопная утилита (.NET 10 LTS + Avalonia UI) для управления списком Linux-серверов (Ubuntu 24.04 / 26.04), создания и мониторинга dual-stack WireGuard-туннелей, входных hub-узлов для клиентских устройств (с `.conf` и QR-кодами), декларативной L3 PBR-маршрутизации по цепочкам серверов, визуализации топологии сети и тестирования пропускной способности через `iperf3`.
+`awg-tunnels` — кроссплатформенная десктопная утилита (.NET 10 LTS + Avalonia UI) для управления списком Linux-серверов (Ubuntu 24.04 / 26.04), создания и мониторинга dual-stack WireGuard-туннелей, входных hub-узлов WireGuard и AmneziaWG для клиентских устройств (с `.conf` и QR-кодами), декларативной L3 PBR-маршрутизации по цепочкам серверов, визуализации топологии сети и тестирования пропускной способности через `iperf3`.
 
 Клиент подключается к серверам по SSH и вызывает привилегированный мастер-скрипт `/usr/local/sbin/awg-master` через `sudo -n` без пароля.
 
@@ -28,7 +28,7 @@ awg-tunnels/
 │   └── ingress-and-routing-plan.md # Архитектура и чеклист входных узлов и L3 PBR маршрутизации
 ├── scripts/
 │   ├── init.sh                    # Разовая инициализация сервера от root (пользователь, ключ, sudoers, скрипт)
-│   └── awg-master.sh              # Мастер-скрипт (v0.5.0), ставится в /usr/local/sbin/awg-master (root:root, 0700)
+│   └── awg-master.sh              # Мастер-скрипт (v0.6.0), ставится в /usr/local/sbin/awg-master (root:root, 0700)
 └── src/
     ├── AwgTunnels.sln
     ├── AwgTunnels.Core/           # Бизнес-логика без зависимости от UI
@@ -59,8 +59,8 @@ awg-tunnels/
 - Права на `/usr/local/sbin/awg-master`: **`root:root`, режим `0700`** (запуск возможен **только** через `sudo`, прямой запуск возвращает `Permission denied`).
 - Правило sudoers `/etc/sudoers.d/awg-tunnels` (`0440`): **не** добавлять устаревший `Defaults:... !requiretty` — он не поддерживается в `sudo-rs` на Ubuntu 26.04.
 - `awg-master.sh` поддерживает `self-update` с проверкой `bash -n` до замены файла. При обновлении команд обязательно повышайте `SCRIPT_VERSION` и синхронизируйте `docs/protocol.md`.
-- Мастер-скрипт **не устанавливает** системные пакеты (`wireguard-tools`, `iperf3`, `nftables`, `iproute2`) автоматически — пользователь ставит их сам, а скрипт возвращает понятную JSON-ошибку при их отсутствии.
-- `wg status --json` **никогда не возвращает** приватные ключи.
+- Мастер-скрипт **не устанавливает** системные пакеты (`wireguard-tools`, `amneziawg-tools`, `iperf3`, `nftables`, `iproute2`) автоматически — пользователь ставит их сам, а скрипт возвращает понятную JSON-ошибку при их отсутствии.
+- `wg status --json` и `awg status --json` **никогда не возвращают** приватные ключи.
 - В `route sync --manifest-b64 ""` пустая строка означает очистку правил (не читать `stdin`), чтобы вызов из клиента не зависал до таймаута.
 - В `iperf3-client` `stdout` и `stderr` разделены, чтобы нефатальные предупреждения `iperf3` (например, `UDP block size exceeds TCP MSS`) не ломали JSON-ответ.
 
@@ -91,7 +91,8 @@ awg-tunnels/
 ### Входные узлы (Ingress) и маршрутизация (Вариант 2Б)
 - Имя входного интерфейса: `<proto>-in-<N>` (`wg-in-1`, `awg-in-1`, …; ≤ 15 символов).
 - Пулы входных узлов не пересекаются с межсерверными туннелями: IPv4 `/24` из `IngressIpv4PoolCidr` (по умолчанию `10.210.0.0/16`, шлюз `.1/24`, клиенты `.2/32..254/32`) и IPv6 `/64` из того же ULA `/48` (hextet `0x8001..0xffff`, шлюз `::1/64`, клиенты `::2/128..::fe/128`).
-- Приватные X25519-ключи устройств генерируются локально (`WgKeyGenerator`, RFC 7748) и **никогда не отправляются** на сервер (передаётся только `PublicKey`). Обновление пиров на поднятом узле выполняется live через `wg syncconf` (`wg ingress-sync`).
+- Приватные X25519-ключи устройств генерируются локально (`WgKeyGenerator`, RFC 7748) и **никогда не отправляются** на сервер (передаётся только `PublicKey`). Обновление пиров на поднятом узле выполняется live через `wg syncconf` (`wg ingress-sync`) или `awg syncconf` (`awg ingress-sync`).
+- Для входных узлов AmneziaWG (`awg-in-N`, поддерживаются **только 2.0 и 3.1 по умолчанию**, без 1.0) используется отдельный серверный ключ (`/etc/amnezia/amneziawg/server.key`, `0600`), валидируются `Jc`, `Jmin`, `Jmax`, `S1–S4`, диапазоны/значения `H1–H4` и (для 3.1) 32-байтовый Base64 `HeaderProtectionKey` с требованием `S1–S4 ≥ 12` и рекомендуемыми `H1–H4 = 1..4` (`AwgObfuscationParams`). Настройки диапазонов генерации, версии по умолчанию, `MTU` и клиентского `I1` задаются в `AppSettings` (блок «Генерация AmneziaWG» в «Настройках»). Клиентские CPS-пакеты `I1–I5` пишутся только в `.conf` / QR (`ClientConfigBuilder`), live-reload через `awg syncconf` применяется только при неизменной секции `[Interface]`.
 - Маршрутизация — декларативный End-to-End L3 PBR по `from <client_cidr>` с NAT только на Exit-сервере (поддерживается ветвление нескольких клиентских подсетей через один общий туннель):
   - `prio 10050`: `lookup 190` (`RETURN`-маршруты до клиентских подсетей);
   - `prio 10100..10999`: `from <client_cidr> lookup <200..299>` (`FORWARD`-маршруты к следующему туннелю цепочки);
@@ -129,8 +130,8 @@ dotnet run --project src/AwgTunnels.UI/AwgTunnels.UI.csproj
 
 ## Планируемые несрочные доработки
 
-- **Поддержка AmneziaWG (`awg`)** (межсерверные и входные туннели) — в коде уже заложены заделы (`TunnelProtocol.AmneziaWg`, `Server.AwgPublicKey`, `Server.HasAwg`, префикс `awg` в `TunnelAllocator` и `IngressAllocator`, `IngressNode.Protocol` и `AwgParamsJson`, подстановка параметров обфускации и `AwgPublicKey` в `ClientConfigBuilder`). Потребуется:
-  - расширить `scripts/awg-master.sh` командами `awg key-ensure`, `awg create`, `awg ingress-sync`, `awg delete`, `awg status` с поддержкой параметров обфускации (`Jc`, `Jmin`, `Jmax`, `S1`, `S2`, `H1–H4`) и `awg-quick` / `awg syncconf`;
-  - добавить генерацию и редактирование параметров обфускации в `TunnelEditorWindow` и `IngressNodeEditorWindow`.
+- **Поддержка межсерверных туннелей AmneziaWG (`awg`)** — входные узлы `awg-in-N` уже реализованы; для межсерверных туннелей в коде заложены `TunnelProtocol.AmneziaWg` и префикс `awg` в `TunnelAllocator`. Потребуется:
+  - расширить `scripts/awg-master.sh` командой `awg create` (с поддержкой `--transit`, AWG 2.0/3.1) и `awg set-transit`;
+  - добавить хранение/генерацию параметров обфускации для обеих сторон межсерверного туннеля и переключатель протокола в `TunnelEditorWindow`.
 - **«Обратные» входные ноды (`IngressDirection.OutboundInitiator`)** — когда сервер сам инициирует WireGuard-туннель к внешнему узлу (роутеру/VPS). В БД/моделях уже заложены `IngressNode.Direction`, `IngressClient.RemoteEndpoint`, `KeepaliveSeconds`, `ExtraAllowedIps` и опциональные токены в `wg ingress-sync`.
 - **Условные маршруты (Policy / Split Routing)** — в `route_chains` заложено поле `is_default`, чтобы позже добавить альтернативные цепочки/правила (`dst CIDR`, отдельные устройства `/32`, порты/`fwmark`, DNS `nftset`).

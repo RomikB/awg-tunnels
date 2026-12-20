@@ -19,6 +19,20 @@ public sealed class SettingsRepository(AppDatabase db)
     private const string KeyPortEnd = "port_range_end";
     private const string KeyTheme = "theme_variant";
 
+    private const string KeyDefaultAwgVersion = "awg_default_version";
+    private const string KeyAwgJcMin = "awg_jc_min";
+    private const string KeyAwgJcMax = "awg_jc_max";
+    private const string KeyAwgJminMin = "awg_jmin_min";
+    private const string KeyAwgJminMax = "awg_jmin_max";
+    private const string KeyAwgJmaxMin = "awg_jmax_min";
+    private const string KeyAwgJmaxMax = "awg_jmax_max";
+    private const string KeyAwgSPaddingMin = "awg_s_padding_min";
+    private const string KeyAwgSPaddingMax = "awg_s_padding_max";
+    private const string KeyAwgS4Min = "awg_s4_min";
+    private const string KeyAwgS4Max = "awg_s4_max";
+    private const string KeyDefaultAwgMtu = "awg_default_mtu";
+    private const string KeyAwgDefaultI1 = "awg_default_i1";
+
     public async Task<AppSettings> GetAsync(CancellationToken ct = default)
     {
         var dict = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -95,6 +109,26 @@ public sealed class SettingsRepository(AppDatabase db)
         else
             needsPersist = true;
 
+        if (dict.TryGetValue(KeyDefaultAwgVersion, out var awgVerStr) &&
+            int.TryParse(awgVerStr, out var awgVerInt) &&
+            Enum.IsDefined(typeof(AwgVersion), awgVerInt))
+            settings.DefaultAwgVersion = (AwgVersion)awgVerInt;
+
+        if (dict.TryGetValue(KeyAwgJcMin, out var v) && int.TryParse(v, out var n)) settings.AwgJcMin = n;
+        if (dict.TryGetValue(KeyAwgJcMax, out v) && int.TryParse(v, out n)) settings.AwgJcMax = n;
+        if (dict.TryGetValue(KeyAwgJminMin, out v) && int.TryParse(v, out n)) settings.AwgJminMin = n;
+        if (dict.TryGetValue(KeyAwgJminMax, out v) && int.TryParse(v, out n)) settings.AwgJminMax = n;
+        if (dict.TryGetValue(KeyAwgJmaxMin, out v) && int.TryParse(v, out n)) settings.AwgJmaxMin = n;
+        if (dict.TryGetValue(KeyAwgJmaxMax, out v) && int.TryParse(v, out n)) settings.AwgJmaxMax = n;
+        if (dict.TryGetValue(KeyAwgSPaddingMin, out v) && int.TryParse(v, out n)) settings.AwgSPaddingMin = n;
+        if (dict.TryGetValue(KeyAwgSPaddingMax, out v) && int.TryParse(v, out n)) settings.AwgSPaddingMax = n;
+        if (dict.TryGetValue(KeyAwgS4Min, out v) && int.TryParse(v, out n)) settings.AwgS4Min = n;
+        if (dict.TryGetValue(KeyAwgS4Max, out v) && int.TryParse(v, out n)) settings.AwgS4Max = n;
+        if (dict.TryGetValue(KeyDefaultAwgMtu, out v))
+            settings.DefaultAwgMtu = int.TryParse(v, out n) && n > 0 ? n : null;
+        if (dict.TryGetValue(KeyAwgDefaultI1, out var i1))
+            settings.AwgDefaultI1 = string.IsNullOrWhiteSpace(i1) ? null : i1;
+
         if (needsPersist)
             await SaveAsync(settings, ct);
 
@@ -120,7 +154,20 @@ public sealed class SettingsRepository(AppDatabase db)
             (KeyDefaultClientDnsV6, settings.DefaultClientDnsV6.Trim()),
             (KeyPortStart, settings.PortRangeStart.ToString()),
             (KeyPortEnd, settings.PortRangeEnd.ToString()),
-            (KeyTheme, settings.ThemeVariant.Trim())
+            (KeyTheme, settings.ThemeVariant.Trim()),
+            (KeyDefaultAwgVersion, ((int)settings.DefaultAwgVersion).ToString()),
+            (KeyAwgJcMin, settings.AwgJcMin.ToString()),
+            (KeyAwgJcMax, settings.AwgJcMax.ToString()),
+            (KeyAwgJminMin, settings.AwgJminMin.ToString()),
+            (KeyAwgJminMax, settings.AwgJminMax.ToString()),
+            (KeyAwgJmaxMin, settings.AwgJmaxMin.ToString()),
+            (KeyAwgJmaxMax, settings.AwgJmaxMax.ToString()),
+            (KeyAwgSPaddingMin, settings.AwgSPaddingMin.ToString()),
+            (KeyAwgSPaddingMax, settings.AwgSPaddingMax.ToString()),
+            (KeyAwgS4Min, settings.AwgS4Min.ToString()),
+            (KeyAwgS4Max, settings.AwgS4Max.ToString()),
+            (KeyDefaultAwgMtu, settings.DefaultAwgMtu?.ToString() ?? string.Empty),
+            (KeyAwgDefaultI1, settings.AwgDefaultI1?.Trim() ?? string.Empty)
         };
 
         foreach (var (key, value) in pairs)

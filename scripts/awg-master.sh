@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_VERSION="0.5.0"
+readonly SCRIPT_VERSION="0.6.0"
 readonly SELF_PATH="/usr/local/sbin/awg-master"
 readonly DEFAULT_REPO="RomikB/awg-tunnels"
 readonly DEFAULT_REF="main"
 readonly WG_DIR="/etc/wireguard"
 readonly WG_PRIV_KEY="${WG_DIR}/server.key"
 readonly WG_PUB_KEY="${WG_DIR}/server.pub"
+readonly AWG_DIR="/etc/amnezia/amneziawg"
+readonly AWG_PRIV_KEY="${AWG_DIR}/server.key"
+readonly AWG_PUB_KEY="${AWG_DIR}/server.pub"
 readonly STATE_DIR="/etc/awg-tunnels"
 readonly ROUTING_CONF="${STATE_DIR}/routing.conf"
 readonly SYSCTL_CONF="/etc/sysctl.d/99-awg-tunnels.conf"
@@ -46,6 +49,13 @@ Commands:
   wg delete --iface <name> [--json]
                          Bring down, disable, and delete WireGuard interface config
   wg status [--json]     Return live status of all WireGuard interfaces (no private keys)
+  awg key-ensure [--json]
+                         Ensure server AmneziaWG keypair exists and return public key
+  awg ingress-sync --iface <name> --ipv4 <gw/24> --ipv6 <gw/64> --listen-port <port> --jc <n> --jmin <n> --jmax <n> --s1 <n> --s2 <n> --h1 <n> --h2 <n> --h3 <n> --h4 <n> [options]
+                         Create or live-sync (awg syncconf) an ingress AmneziaWG hub interface
+  awg delete --iface <name> [--json]
+                         Bring down, disable, and delete AmneziaWG interface config
+  awg status [--json]    Return live status of all AmneziaWG interfaces (no private keys)
   route sync [--manifest-b64 <b64>] [--json]
                          Apply declarative L3 PBR/NAT routing manifest and persist via systemd
   route apply [--json]   Re-apply persisted /etc/awg-tunnels/routing.conf (soft mode for boot)
@@ -225,6 +235,54 @@ ensure_wg_key_files() {
     ENSURED_PUBKEY="$pubkey"
 }
 
+get_existing_awg_pubkey() {
+    if command -v awg >/dev/null 2>&1 && [ -s "$AWG_PRIV_KEY" ]; then
+        awg pubkey < "$AWG_PRIV_KEY" 2>/dev/null || true
+    elif [ -s "$AWG_PUB_KEY" ]; then
+        tr -d '\r\n' < "$AWG_PUB_KEY" 2>/dev/null || true
+    fi
+}
+
+ensure_awg_key_files() {
+    install -d -o root -g root -m 0700 "$AWG_DIR"
+    local created=false
+    if [ ! -s "$AWG_PRIV_KEY" ]; then
+        (umask 077 && awg genkey > "$AWG_PRIV_KEY")
+        chown root:root "$AWG_PRIV_KEY"
+        chmod 0600 "$AWG_PRIV_KEY"
+        created=true
+    fi
+
+    local pubkey
+    pubkey="$(awg pubkey < "$AWG_PRIV_KEY" | tr -d '\r\n')"
+    printf '%s\n' "$pubkey" > "$AWG_PUB_KEY"
+    chown root:root "$AWG_PUB_KEY"
+    chmod 0644 "$AWG_PUB_KEY"
+
+    ENSURED_CREATED="$created"
+    ENSURED_PUBKEY="$pubkey"
+}
+
+get_interface_section_normalized() {
+    local conf="$1"
+    awk '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            trimmed = line
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", trimmed)
+            if (trimmed == "[Peer]") exit
+            if (trimmed == "" || trimmed ~ /^#/) next
+            if (trimmed == "[Interface]") {
+                print "[Interface]"
+                next
+            }
+            gsub(/[[:space:]]*=[[:space:]]*/, "=", trimmed)
+            print trimmed
+        }
+    ' "$conf" | LC_ALL=C sort
+}
+
 cmd_info() {
     local json_mode=0
     while [ "$#" -gt 0 ]; do
@@ -239,26 +297,34 @@ cmd_info() {
         esac
     done
 
-    local host os_name kernel wg_ok wg_quick_ok awg_ok iperf3_ok nft_ok ip_ok pubkey wan_v4 wan_v6
+    local host os_name kernel wg_ok wg_quick_ok awg_ok awg_quick_ok iperf3_ok nft_ok ip_ok pubkey awg_pubkey awg_ver wan_v4 wan_v6
     host="$(hostname)"
     os_name="$(get_os_name)"
     kernel="$(uname -r)"
     wg_ok="$(has_cmd wg)"
     wg_quick_ok="$(has_cmd wg-quick)"
     awg_ok="$(has_cmd awg)"
+    awg_quick_ok="$(has_cmd awg-quick)"
     iperf3_ok="$(has_cmd iperf3)"
     nft_ok="$(has_cmd nft)"
     ip_ok="$(has_cmd ip)"
     pubkey="$(get_existing_wg_pubkey | tr -d '\r\n')"
+    awg_pubkey="$(get_existing_awg_pubkey | tr -d '\r\n')"
+    awg_ver=""
+    if [ "$awg_ok" == "true" ]; then
+        awg_ver="$(awg --version 2>/dev/null | head -n 1 | tr -d '\r\n' || true)"
+    fi
     wan_v4="$(detect_default_wan_v4 | tr -d '\r\n')"
     wan_v6="$(detect_default_wan_v6 | tr -d '\r\n')"
 
     if [ "$json_mode" -eq 1 ]; then
-        local pubkey_json wan_v4_json wan_v6_json
+        local pubkey_json awg_pubkey_json awg_ver_json wan_v4_json wan_v6_json
         pubkey_json="$(json_nullable_string "$pubkey")"
+        awg_pubkey_json="$(json_nullable_string "$awg_pubkey")"
+        awg_ver_json="$(json_nullable_string "$awg_ver")"
         wan_v4_json="$(json_nullable_string "$wan_v4")"
         wan_v6_json="$(json_nullable_string "$wan_v6")"
-        printf '{"ok":true,"version":"%s","hostname":"%s","os":"%s","kernel":"%s","tools":{"wg":%s,"wg_quick":%s,"awg":%s,"iperf3":%s,"nft":%s,"ip":%s},"wg_public_key":%s,"default_wan_v4":%s,"default_wan_v6":%s}\n' \
+        printf '{"ok":true,"version":"%s","hostname":"%s","os":"%s","kernel":"%s","tools":{"wg":%s,"wg_quick":%s,"awg":%s,"awg_quick":%s,"iperf3":%s,"nft":%s,"ip":%s},"wg_public_key":%s,"awg_public_key":%s,"awg_version":%s,"default_wan_v4":%s,"default_wan_v6":%s}\n' \
             "$(json_escape "$SCRIPT_VERSION")" \
             "$(json_escape "$host")" \
             "$(json_escape "$os_name")" \
@@ -266,10 +332,13 @@ cmd_info() {
             "$wg_ok" \
             "$wg_quick_ok" \
             "$awg_ok" \
+            "$awg_quick_ok" \
             "$iperf3_ok" \
             "$nft_ok" \
             "$ip_ok" \
             "$pubkey_json" \
+            "$awg_pubkey_json" \
+            "$awg_ver_json" \
             "$wan_v4_json" \
             "$wan_v6_json"
     else
@@ -280,10 +349,13 @@ cmd_info() {
         echo "wg=${wg_ok}"
         echo "wg_quick=${wg_quick_ok}"
         echo "awg=${awg_ok}"
+        echo "awg_quick=${awg_quick_ok}"
         echo "iperf3=${iperf3_ok}"
         echo "nft=${nft_ok}"
         echo "ip=${ip_ok}"
         echo "wg_public_key=${pubkey:-none}"
+        echo "awg_public_key=${awg_pubkey:-none}"
+        echo "awg_version=${awg_ver:-none}"
         echo "default_wan_v4=${wan_v4:-none}"
         echo "default_wan_v6=${wan_v6:-none}"
     fi
@@ -1581,6 +1653,470 @@ cmd_route() {
     esac
 }
 
+cmd_awg_key_ensure() {
+    local json_mode=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --json)
+                json_mode=1
+                shift
+                ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1"
+                ;;
+        esac
+    done
+
+    command -v awg >/dev/null 2>&1 || json_fail "$json_mode" "amneziawg-tools (awg) is not installed"
+
+    ENSURED_CREATED=false
+    ENSURED_PUBKEY=""
+    ensure_awg_key_files
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"created":%s,"public_key":"%s"}\n' \
+            "$ENSURED_CREATED" \
+            "$(json_escape "$ENSURED_PUBKEY")"
+    else
+        echo "created=${ENSURED_CREATED}"
+        echo "public_key=${ENSURED_PUBKEY}"
+    fi
+}
+
+parse_awg_h_range() {
+    local val="$1"
+    local min_allowed="$2"
+    if [[ "$val" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+        PARSED_H_MIN="${BASH_REMATCH[1]}"
+        PARSED_H_MAX="${BASH_REMATCH[2]}"
+    elif [[ "$val" =~ ^[0-9]+$ ]]; then
+        PARSED_H_MIN="$val"
+        PARSED_H_MAX="$val"
+    else
+        return 1
+    fi
+    [ "$PARSED_H_MIN" -ge "$min_allowed" ] && \
+    [ "$PARSED_H_MAX" -le 4294967295 ] && \
+    [ "$PARSED_H_MIN" -le "$PARSED_H_MAX" ]
+}
+
+cmd_awg_ingress_sync() {
+    local iface="" ipv4="" ipv6="" listen_port=""
+    local jc="" jmin="" jmax="" s1="" s2="" s3="" s4="" h1="" h2="" h3="" h4=""
+    local hpk="" i1="" i2="" i3="" i4="" i5=""
+    local peers_b64="" use_stdin=0 json_mode=0
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --iface) [ "$#" -ge 2 ] || json_fail "$json_mode" "--iface requires a value"; iface="$2"; shift 2 ;;
+            --ipv4) [ "$#" -ge 2 ] || json_fail "$json_mode" "--ipv4 requires a value"; ipv4="$2"; shift 2 ;;
+            --ipv6) [ "$#" -ge 2 ] || json_fail "$json_mode" "--ipv6 requires a value"; ipv6="$2"; shift 2 ;;
+            --listen-port) [ "$#" -ge 2 ] || json_fail "$json_mode" "--listen-port requires a value"; listen_port="$2"; shift 2 ;;
+            --jc) [ "$#" -ge 2 ] || json_fail "$json_mode" "--jc requires a value"; jc="$2"; shift 2 ;;
+            --jmin) [ "$#" -ge 2 ] || json_fail "$json_mode" "--jmin requires a value"; jmin="$2"; shift 2 ;;
+            --jmax) [ "$#" -ge 2 ] || json_fail "$json_mode" "--jmax requires a value"; jmax="$2"; shift 2 ;;
+            --s1) [ "$#" -ge 2 ] || json_fail "$json_mode" "--s1 requires a value"; s1="$2"; shift 2 ;;
+            --s2) [ "$#" -ge 2 ] || json_fail "$json_mode" "--s2 requires a value"; s2="$2"; shift 2 ;;
+            --s3) [ "$#" -ge 2 ] || json_fail "$json_mode" "--s3 requires a value"; s3="$2"; shift 2 ;;
+            --s4) [ "$#" -ge 2 ] || json_fail "$json_mode" "--s4 requires a value"; s4="$2"; shift 2 ;;
+            --h1) [ "$#" -ge 2 ] || json_fail "$json_mode" "--h1 requires a value"; h1="$2"; shift 2 ;;
+            --h2) [ "$#" -ge 2 ] || json_fail "$json_mode" "--h2 requires a value"; h2="$2"; shift 2 ;;
+            --h3) [ "$#" -ge 2 ] || json_fail "$json_mode" "--h3 requires a value"; h3="$2"; shift 2 ;;
+            --h4) [ "$#" -ge 2 ] || json_fail "$json_mode" "--h4 requires a value"; h4="$2"; shift 2 ;;
+            --header-protection-key) [ "$#" -ge 2 ] || json_fail "$json_mode" "--header-protection-key requires a value"; hpk="$2"; shift 2 ;;
+            --i1) [ "$#" -ge 2 ] || json_fail "$json_mode" "--i1 requires a value"; i1="$2"; shift 2 ;;
+            --i2) [ "$#" -ge 2 ] || json_fail "$json_mode" "--i2 requires a value"; i2="$2"; shift 2 ;;
+            --i3) [ "$#" -ge 2 ] || json_fail "$json_mode" "--i3 requires a value"; i3="$2"; shift 2 ;;
+            --i4) [ "$#" -ge 2 ] || json_fail "$json_mode" "--i4 requires a value"; i4="$2"; shift 2 ;;
+            --i5) [ "$#" -ge 2 ] || json_fail "$json_mode" "--i5 requires a value"; i5="$2"; shift 2 ;;
+            --peers-b64) [ "$#" -ge 2 ] || json_fail "$json_mode" "--peers-b64 requires a value"; peers_b64="$2"; shift 2 ;;
+            --peers-stdin) use_stdin=1; shift ;;
+            --json) json_mode=1; shift ;;
+            *) json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    command -v awg >/dev/null 2>&1 && command -v awg-quick >/dev/null 2>&1 \
+        || json_fail "$json_mode" "amneziawg-tools (awg/awg-quick) is not installed"
+
+    validate_iface "$iface" || json_fail "$json_mode" "invalid interface name: '$iface'"
+    validate_cidr_v4 "$ipv4" || json_fail "$json_mode" "invalid --ipv4 CIDR: '$ipv4'"
+    validate_cidr_v6 "$ipv6" || json_fail "$json_mode" "invalid --ipv6 CIDR: '$ipv6'"
+    is_uint "$listen_port" && [ "$listen_port" -le 65535 ] \
+        || json_fail "$json_mode" "invalid --listen-port: '$listen_port'"
+
+    is_uint "$jc" && [ "$jc" -ge 1 ] && [ "$jc" -le 128 ] \
+        || json_fail "$json_mode" "invalid --jc (expected 1-128): '$jc'"
+    is_uint "$jmin" && [ "$jmin" -ge 1 ] && [ "$jmin" -lt 1280 ] \
+        || json_fail "$json_mode" "invalid --jmin (expected 1-1279): '$jmin'"
+    is_uint "$jmax" && [ "$jmax" -gt "$jmin" ] && [ "$jmax" -le 1280 ] \
+        || json_fail "$json_mode" "invalid --jmax (expected ${jmin} < Jmax <= 1280): '$jmax'"
+    is_uint "$s1" && [ "$s1" -le 1132 ] \
+        || json_fail "$json_mode" "invalid --s1 (expected 0-1132): '$s1'"
+    is_uint "$s2" && [ "$s2" -le 1188 ] \
+        || json_fail "$json_mode" "invalid --s2 (expected 0-1188): '$s2'"
+    [ "$((s1 + 56))" -ne "$s2" ] \
+        || json_fail "$json_mode" "invalid S1/S2: S1 + 56 must not equal S2"
+    is_uint "$s3" && [ "$s3" -le 1132 ] \
+        || json_fail "$json_mode" "invalid or missing --s3 (AWG 2.0+ requires 0-1132): '$s3'"
+    is_uint "$s4" && [ "$s4" -le 1188 ] \
+        || json_fail "$json_mode" "invalid or missing --s4 (AWG 2.0+ requires 0-1188): '$s4'"
+
+    local h_min_allowed=5
+    if [ -n "$hpk" ]; then
+        validate_pubkey "$hpk" || json_fail "$json_mode" "invalid --header-protection-key (expected 32-byte base64)"
+        if [ "$s1" -lt 12 ] || [ "$s2" -lt 12 ] || [ "$s3" -lt 12 ] || [ "$s4" -lt 12 ]; then
+            json_fail "$json_mode" "AWG 3.1 HeaderProtectionKey requires S1, S2, S3, and S4 to be at least 12"
+        fi
+        h_min_allowed=1
+    fi
+
+    local -a h_mins=() h_maxs=()
+    local hv
+    for hv in "$h1" "$h2" "$h3" "$h4"; do
+        PARSED_H_MIN=0
+        PARSED_H_MAX=0
+        parse_awg_h_range "$hv" "$h_min_allowed" \
+            || json_fail "$json_mode" "invalid H1-H4 value or range (min=${h_min_allowed}): '$hv'"
+        h_mins+=("$PARSED_H_MIN")
+        h_maxs+=("$PARSED_H_MAX")
+    done
+
+    local hi hj
+    for ((hi = 0; hi < 4; hi++)); do
+        for ((hj = hi + 1; hj < 4; hj++)); do
+            if [ "${h_mins[hi]}" -le "${h_maxs[hj]}" ] && [ "${h_mins[hj]}" -le "${h_maxs[hi]}" ]; then
+                json_fail "$json_mode" "H1, H2, H3, and H4 values/ranges must not overlap"
+            fi
+        done
+    done
+
+    local peers_raw=""
+    if [ -n "$peers_b64" ]; then
+        peers_raw="$(printf '%s' "$peers_b64" | base64 -d 2>/dev/null | tr -d '\r')" \
+            || json_fail "$json_mode" "invalid base64 in --peers-b64"
+    elif [ "$use_stdin" -eq 1 ]; then
+        peers_raw="$(cat | tr -d '\r')"
+    fi
+
+    ENSURED_CREATED=false
+    ENSURED_PUBKEY=""
+    ensure_awg_key_files
+
+    local priv_key
+    priv_key="$(tr -d '\r\n' < "$AWG_PRIV_KEY")"
+    [ -n "$priv_key" ] || json_fail "$json_mode" "server AmneziaWG private key is empty"
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp_dir'" RETURN
+
+    local new_conf="${tmp_dir}/${iface}.conf"
+    {
+        echo "[Interface]"
+        echo "PrivateKey = ${priv_key}"
+        echo "Address = ${ipv4}, ${ipv6}"
+        if [ "$listen_port" -gt 0 ]; then
+            echo "ListenPort = ${listen_port}"
+        fi
+        echo "Jc = ${jc}"
+        echo "Jmin = ${jmin}"
+        echo "Jmax = ${jmax}"
+        echo "S1 = ${s1}"
+        echo "S2 = ${s2}"
+        echo "S3 = ${s3}"
+        echo "S4 = ${s4}"
+        echo "H1 = ${h1}"
+        echo "H2 = ${h2}"
+        echo "H3 = ${h3}"
+        echo "H4 = ${h4}"
+        [ -n "$hpk" ] && echo "HeaderProtectionKey = ${hpk}"
+        [ -n "$i1" ] && echo "I1 = ${i1}"
+        [ -n "$i2" ] && echo "I2 = ${i2}"
+        [ -n "$i3" ] && echo "I3 = ${i3}"
+        [ -n "$i4" ] && echo "I4 = ${i4}"
+        [ -n "$i5" ] && echo "I5 = ${i5}"
+    } > "$new_conf"
+
+    local peer_count=0
+    local line=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        [ -z "$line" ] && continue
+        [[ "$line" == \#* ]] && continue
+
+        local -a parts=()
+        read -r -a parts <<< "$line"
+        [ "${#parts[@]}" -ge 3 ] || json_fail "$json_mode" "invalid peer line (expected: <pubkey> <ipv4/32> <ipv6/128>): ${line}"
+
+        local p_pub="${parts[0]}"
+        local p_v4="${parts[1]}"
+        local p_v6="${parts[2]}"
+        validate_pubkey "$p_pub" || json_fail "$json_mode" "invalid peer public key: '${p_pub}'"
+        validate_cidr_v4 "$p_v4" || json_fail "$json_mode" "invalid peer IPv4 CIDR: '${p_v4}'"
+        validate_cidr_v6 "$p_v6" || json_fail "$json_mode" "invalid peer IPv6 CIDR: '${p_v6}'"
+
+        local p_ep="" p_ka="" p_extra=""
+        local i
+        for ((i = 3; i < ${#parts[@]}; i++)); do
+            local tok="${parts[i]}"
+            case "$tok" in
+                endpoint=*)
+                    p_ep="${tok#endpoint=}"
+                    validate_endpoint "$p_ep" || json_fail "$json_mode" "invalid peer endpoint: '${p_ep}'"
+                    ;;
+                keepalive=*)
+                    p_ka="${tok#keepalive=}"
+                    is_uint "$p_ka" || json_fail "$json_mode" "invalid peer keepalive: '${p_ka}'"
+                    ;;
+                extra_allowed=*)
+                    p_extra="${tok#extra_allowed=}"
+                    local -a extra_arr=()
+                    IFS=',' read -r -a extra_arr <<< "$p_extra"
+                    local ec
+                    for ec in "${extra_arr[@]}"; do
+                        [ -z "$ec" ] && continue
+                        validate_cidr "$ec" || json_fail "$json_mode" "invalid extra_allowed CIDR: '${ec}'"
+                    done
+                    ;;
+                *)
+                    json_fail "$json_mode" "unknown peer option: '${tok}'"
+                    ;;
+            esac
+        done
+
+        local p_allowed="${p_v4}, ${p_v6}"
+        if [ -n "$p_extra" ]; then
+            p_allowed="${p_allowed}, ${p_extra//,/, }"
+        fi
+
+        {
+            echo ""
+            echo "[Peer]"
+            echo "PublicKey = ${p_pub}"
+            echo "AllowedIPs = ${p_allowed}"
+            if [ -n "$p_ep" ]; then
+                echo "Endpoint = ${p_ep}"
+            fi
+            if [ -n "$p_ka" ] && [ "$p_ka" -gt 0 ]; then
+                echo "PersistentKeepalive = ${p_ka}"
+            fi
+        } >> "$new_conf"
+        peer_count=$((peer_count + 1))
+    done <<< "$peers_raw"
+    chmod 0600 "$new_conf"
+
+    install -d -o root -g root -m 0700 "$AWG_DIR"
+    local conf_path="${AWG_DIR}/${iface}.conf"
+
+    local iface_up=0
+    if command -v ip >/dev/null 2>&1 && ip link show dev "$iface" >/dev/null 2>&1; then
+        iface_up=1
+    fi
+
+    local can_live_reload=0
+    if [ "$iface_up" -eq 1 ] && [ -f "$conf_path" ]; then
+        local old_if new_if
+        old_if="$(get_interface_section_normalized "$conf_path")"
+        new_if="$(get_interface_section_normalized "$new_conf")"
+        if [ "$old_if" == "$new_if" ]; then
+            can_live_reload=1
+        fi
+    fi
+
+    local reloaded_live=false
+    if [ "$can_live_reload" -eq 1 ]; then
+        local bak_conf="${tmp_dir}/bak.conf"
+        cp -p "$conf_path" "$bak_conf"
+        install -o root -g root -m 0600 "$new_conf" "$conf_path"
+
+        local strip_file="${tmp_dir}/stripped.conf"
+        local sync_err=""
+        if awg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err" && awg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+            reloaded_live=true
+        else
+            sync_err="$(cat "${tmp_dir}/strip.err" "${tmp_dir}/sync.err" 2>/dev/null | tr '\r\n' ' ' || true)"
+            install -o root -g root -m 0600 "$bak_conf" "$conf_path"
+            json_fail "$json_mode" "awg syncconf ${iface} failed: ${sync_err}"
+        fi
+    else
+        if [ -f "$conf_path" ]; then
+            awg-quick down "$iface" >/dev/null 2>&1 || true
+        fi
+        install -o root -g root -m 0600 "$new_conf" "$conf_path"
+        local up_output=""
+        if ! up_output="$(awg-quick up "$iface" 2>&1)"; then
+            json_fail "$json_mode" "awg-quick up ${iface} failed: ${up_output}"
+        fi
+        systemctl enable "awg-quick@${iface}" >/dev/null 2>&1 || true
+    fi
+
+    local actual_port=0
+    actual_port="$(awg show "$iface" listen-port 2>/dev/null || echo "${listen_port:-0}")"
+    is_uint "$actual_port" || actual_port=0
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"iface":"%s","listen_port":%s,"public_key":"%s","peer_count":%s,"reloaded_live":%s}\n' \
+            "$(json_escape "$iface")" \
+            "$actual_port" \
+            "$(json_escape "$ENSURED_PUBKEY")" \
+            "$peer_count" \
+            "$reloaded_live"
+    else
+        echo "iface=${iface}"
+        echo "listen_port=${actual_port}"
+        echo "public_key=${ENSURED_PUBKEY}"
+        echo "peer_count=${peer_count}"
+        echo "reloaded_live=${reloaded_live}"
+    fi
+}
+
+cmd_awg_delete() {
+    local iface="" json_mode=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --iface)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--iface requires a value"
+                iface="$2"; shift 2 ;;
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    validate_iface "$iface" || json_fail "$json_mode" "invalid interface name: '$iface'"
+
+    local conf_path="${AWG_DIR}/${iface}.conf"
+    if command -v awg-quick >/dev/null 2>&1 && [ -f "$conf_path" ]; then
+        awg-quick down "$iface" >/dev/null 2>&1 || true
+    fi
+    if command -v ip >/dev/null 2>&1; then
+        ip link delete dev "$iface" >/dev/null 2>&1 || true
+    fi
+    systemctl disable "awg-quick@${iface}" >/dev/null 2>&1 || true
+    rm -f "$conf_path"
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"iface":"%s","deleted":true}\n' "$(json_escape "$iface")"
+    else
+        echo "deleted=${iface}"
+    fi
+}
+
+cmd_awg_status() {
+    local json_mode=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    if ! command -v awg >/dev/null 2>&1; then
+        if [ "$json_mode" -eq 1 ]; then
+            printf '{"ok":true,"awg_installed":false,"interfaces":[]}\n'
+        else
+            echo "awg_installed=false"
+        fi
+        return 0
+    fi
+
+    local dump=""
+    dump="$(awg show all dump 2>/dev/null || true)"
+
+    if [ "$json_mode" -eq 0 ]; then
+        awg show 2>/dev/null || true
+        return 0
+    fi
+
+    local out='{"ok":true,"awg_installed":true,"interfaces":['
+    local current_iface=""
+    local first_iface=1
+    local first_peer=1
+
+    while IFS=$'\t' read -r -a fields; do
+        [ "${#fields[@]}" -ge 4 ] || continue
+        local ifname="${fields[0]}"
+
+        if [ "$ifname" != "$current_iface" ] && [ "${#fields[@]}" -le 6 ]; then
+            if [ -n "$current_iface" ]; then
+                out+=']}'
+            fi
+            if [ "$first_iface" -eq 0 ]; then
+                out+=','
+            fi
+            first_iface=0
+            first_peer=1
+            current_iface="$ifname"
+
+            local iface_pub="${fields[2]}"
+            local lport="${fields[3]}"
+            is_uint "$lport" || lport=0
+            out+="{\"iface\":\"$(json_escape "$ifname")\",\"public_key\":\"$(json_escape "$iface_pub")\",\"listen_port\":${lport},\"peers\":["
+        elif [ "${#fields[@]}" -ge 9 ]; then
+            if [ "$first_peer" -eq 0 ]; then
+                out+=','
+            fi
+            first_peer=0
+
+            local p_pub="${fields[1]}"
+            local p_ep="${fields[3]}"
+            local p_allowed="${fields[4]}"
+            local p_hs="${fields[5]}"
+            local p_rx="${fields[6]}"
+            local p_tx="${fields[7]}"
+            local p_ka="${fields[8]}"
+
+            is_uint "$p_hs" || p_hs=0
+            is_uint "$p_rx" || p_rx=0
+            is_uint "$p_tx" || p_tx=0
+            is_uint "$p_ka" || p_ka=0
+
+            local ep_json="null"
+            if [ -n "$p_ep" ] && [ "$p_ep" != "(none)" ]; then
+                ep_json="\"$(json_escape "$p_ep")\""
+            fi
+
+            out+="{\"public_key\":\"$(json_escape "$p_pub")\",\"endpoint\":${ep_json},\"allowed_ips\":\"$(json_escape "$p_allowed")\",\"latest_handshake_unix\":${p_hs},\"rx_bytes\":${p_rx},\"tx_bytes\":${p_tx},\"keepalive\":${p_ka}}"
+        fi
+    done <<< "$dump"
+
+    if [ -n "$current_iface" ]; then
+        out+=']}'
+    fi
+    out+=']}'
+    printf '%s\n' "$out"
+}
+
+cmd_awg() {
+    local subcmd="${1:-}"
+    shift || true
+    case "$subcmd" in
+        key-ensure)
+            cmd_awg_key_ensure "$@"
+            ;;
+        ingress-sync)
+            cmd_awg_ingress_sync "$@"
+            ;;
+        delete)
+            cmd_awg_delete "$@"
+            ;;
+        status)
+            cmd_awg_status "$@"
+            ;;
+        *)
+            echo "Error: unknown awg subcommand '${subcmd}'" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+}
+
 cmd_ping_target() {
     local target="" count="2" timeout_sec="2" json_mode=0
 
@@ -1853,6 +2389,10 @@ case "$cmd" in
     wg)
         shift || true
         cmd_wg "$@"
+        ;;
+    awg)
+        shift || true
+        cmd_awg "$@"
         ;;
     route)
         shift || true

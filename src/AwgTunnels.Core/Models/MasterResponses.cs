@@ -13,6 +13,9 @@ public sealed class ToolAvailability
     [JsonPropertyName("awg")]
     public bool Awg { get; set; }
 
+    [JsonPropertyName("awg_quick")]
+    public bool AwgQuick { get; set; }
+
     [JsonPropertyName("iperf3")]
     public bool Iperf3 { get; set; }
 
@@ -48,6 +51,12 @@ public sealed class ServerInfoResult
 
     [JsonPropertyName("wg_public_key")]
     public string? WgPublicKey { get; set; }
+
+    [JsonPropertyName("awg_public_key")]
+    public string? AwgPublicKey { get; set; }
+
+    [JsonPropertyName("awg_version")]
+    public string? AwgVersion { get; set; }
 
     [JsonPropertyName("default_wan_v4")]
     public string? DefaultWanV4 { get; set; }
@@ -156,6 +165,7 @@ public sealed class WgIngressSyncRequest
     public required string GatewayIpv4Cidr { get; init; }
     public required string GatewayIpv6Cidr { get; init; }
     public int ListenPort { get; init; }
+    public AwgObfuscationParams? AwgParams { get; init; }
     public IReadOnlyList<WgIngressPeerSpec> Peers { get; init; } = [];
 }
 
@@ -322,6 +332,21 @@ public sealed class WgStatusResult
 
     [JsonPropertyName("wg_installed")]
     public bool WgInstalled { get; set; }
+
+    [JsonPropertyName("interfaces")]
+    public List<WgInterfaceStatus> Interfaces { get; set; } = [];
+}
+
+public sealed class AwgStatusResult
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("awg_installed")]
+    public bool AwgInstalled { get; set; }
 
     [JsonPropertyName("interfaces")]
     public List<WgInterfaceStatus> Interfaces { get; set; } = [];

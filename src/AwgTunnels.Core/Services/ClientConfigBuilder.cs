@@ -54,12 +54,14 @@ public static class ClientConfigBuilder
                 sb.Append("Jmax = ").Append(awg.Jmax).Append('\n');
                 sb.Append("S1 = ").Append(awg.S1).Append('\n');
                 sb.Append("S2 = ").Append(awg.S2).Append('\n');
-                sb.Append("H1 = ").Append(awg.H1).Append('\n');
-                sb.Append("H2 = ").Append(awg.H2).Append('\n');
-                sb.Append("H3 = ").Append(awg.H3).Append('\n');
-                sb.Append("H4 = ").Append(awg.H4).Append('\n');
-                if (awg.S3.HasValue) sb.Append("S3 = ").Append(awg.S3.Value).Append('\n');
-                if (awg.S4.HasValue) sb.Append("S4 = ").Append(awg.S4.Value).Append('\n');
+                sb.Append("S3 = ").Append(awg.S3).Append('\n');
+                sb.Append("S4 = ").Append(awg.S4).Append('\n');
+                sb.Append("H1 = ").Append(awg.H1.Trim()).Append('\n');
+                sb.Append("H2 = ").Append(awg.H2.Trim()).Append('\n');
+                sb.Append("H3 = ").Append(awg.H3.Trim()).Append('\n');
+                sb.Append("H4 = ").Append(awg.H4.Trim()).Append('\n');
+                if (awg.Version == AwgVersion.V3_1 && !string.IsNullOrWhiteSpace(awg.HeaderProtectionKey))
+                    sb.Append("HeaderProtectionKey = ").Append(awg.HeaderProtectionKey.Trim()).Append('\n');
                 if (!string.IsNullOrWhiteSpace(awg.I1)) sb.Append("I1 = ").Append(awg.I1.Trim()).Append('\n');
                 if (!string.IsNullOrWhiteSpace(awg.I2)) sb.Append("I2 = ").Append(awg.I2.Trim()).Append('\n');
                 if (!string.IsNullOrWhiteSpace(awg.I3)) sb.Append("I3 = ").Append(awg.I3.Trim()).Append('\n');

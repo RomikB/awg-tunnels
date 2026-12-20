@@ -5,10 +5,10 @@
         x:Class="AwgTunnels.UI.Views.IngressNodeEditorWindow"
         x:DataType="vm:IngressNodeEditorViewModel"
         Title="{Binding WindowTitle}"
-        Width="580"
-        Height="560"
-        MinWidth="500"
-        MinHeight="480"
+        Width="620"
+        Height="760"
+        MinWidth="540"
+        MinHeight="520"
         WindowStartupLocation="CenterOwner"
         CanResize="True">
   <DockPanel Margin="16">
@@ -30,7 +30,7 @@
       <StackPanel Spacing="12" Margin="0,0,8,0">
         <TextBlock Text="Параметры входного узла (dual-stack IPv4 + IPv6)" FontWeight="SemiBold" FontSize="14" />
 
-        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
           <TextBlock Grid.Row="0" Grid.Column="0" Text="Сервер" VerticalAlignment="Center" Margin="0,0,10,8" />
           <ComboBox Grid.Row="0" Grid.Column="1"
                     ItemsSource="{Binding AvailableServers}"
@@ -45,45 +45,124 @@
             </ComboBox.ItemTemplate>
           </ComboBox>
 
-          <TextBlock Grid.Row="1" Grid.Column="0" Text="Имя интерфейса" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding InterfaceName}" MaxLength="15"
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="Протокол" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="1" Grid.Column="1"
+                    SelectedIndex="{Binding ProtocolIndex}"
+                    IsEnabled="{Binding CanSelectServer}"
+                    HorizontalAlignment="Stretch"
+                    Margin="0,0,0,8">
+            <ComboBoxItem Content="WireGuard (wg-in-N)" />
+            <ComboBoxItem Content="AmneziaWG (awg-in-N, с обфускацией)" />
+          </ComboBox>
+
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="Имя интерфейса" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding InterfaceName}" MaxLength="15"
                    IsEnabled="{Binding CanSelectServer}"
                    FontFamily="Consolas,Menlo,monospace" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="2" Grid.Column="0" Text="Внешний Endpoint" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <ComboBox Grid.Row="2" Grid.Column="1" SelectedIndex="{Binding EndpointFamilyIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="Внешний Endpoint" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="3" Grid.Column="1" SelectedIndex="{Binding EndpointFamilyIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
             <ComboBoxItem Content="IPv4 (адрес сервера)" />
             <ComboBoxItem Content="IPv6 (адрес сервера)" />
             <ComboBoxItem Content="Домен (доменное имя сервера)" />
           </ComboBox>
 
-          <TextBlock Grid.Row="3" Grid.Column="0" Text="UDP ListenPort" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="UDP ListenPort" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
             <NumericUpDown Value="{Binding ListenPort}" Minimum="1" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
             <Button Content="Случайный"
                     ToolTip.Tip="Выбрать случайный свободный порт с учётом туннелей и входных узлов"
                     Command="{Binding RandomizePortCommand}" />
           </StackPanel>
 
-          <TextBlock Grid.Row="4" Grid.Column="0" Text="DNS (IPv4 / IPv6)" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <Grid Grid.Row="4" Grid.Column="1" ColumnDefinitions="*,8,*" Margin="0,0,0,8">
+          <TextBlock Grid.Row="5" Grid.Column="0" Text="DNS (IPv4 / IPv6)" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <Grid Grid.Row="5" Grid.Column="1" ColumnDefinitions="*,8,*" Margin="0,0,0,8">
             <TextBox Grid.Column="0" Text="{Binding DnsV4}" Watermark="1.1.1.1" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
             <TextBox Grid.Column="2" Text="{Binding DnsV6}" Watermark="2606:4700:4700::1111" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
           </Grid>
 
-          <TextBlock Grid.Row="5" Grid.Column="0" Text="MTU (опционально)" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding MtuText}" Watermark="авто (например, 1380 или 1420)" Width="220" HorizontalAlignment="Left" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="6" Grid.Column="0" Text="MTU (опционально)" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding MtuText}" Watermark="авто (например, 1380 или 1420)" Width="220" HorizontalAlignment="Left" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="6" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="7" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="7" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
-          <CheckBox Grid.Row="7" Grid.Column="1" Content="Входной узел включён" IsChecked="{Binding IsEnabled}" />
+          <TextBlock Grid.Row="8" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <CheckBox Grid.Row="8" Grid.Column="1" Content="Входной узел включён" IsChecked="{Binding IsEnabled}" />
         </Grid>
+
+        <Border Classes="card" IsVisible="{Binding IsAmneziaWg}" Background="{DynamicResource SurfaceBannerBrush}">
+          <StackPanel Spacing="8">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="Параметры обфускации AmneziaWG (2.0 / 3.1)"
+                         FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Content="Случайные" FontSize="11" Padding="10,3"
+                      Command="{Binding RandomizeAwgParamsCommand}" />
+            </Grid>
+
+            <Grid ColumnDefinitions="130,*">
+              <TextBlock Grid.Column="0" Text="Версия протокола" VerticalAlignment="Center" Margin="0,0,8,0" />
+              <ComboBox Grid.Column="1" SelectedIndex="{Binding AwgVersionIndex}" HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="AmneziaWG 3.1 (HeaderProtectionKey, H1–H4 = 1..4)" />
+                <ComboBoxItem Content="AmneziaWG 2.0 (совместимый режим, диапазоны H1–H4)" />
+              </ComboBox>
+            </Grid>
+
+            <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*" RowDefinitions="Auto">
+              <TextBlock Grid.Column="0" Text="Jc:" VerticalAlignment="Center" Margin="0,0,6,0" />
+              <NumericUpDown Grid.Column="1" Value="{Binding AwgJc}" Minimum="1" Maximum="128" FormatString="0" ShowButtonSpinner="False" Margin="0,0,10,0" />
+              <TextBlock Grid.Column="2" Text="Jmin:" VerticalAlignment="Center" Margin="0,0,6,0" />
+              <NumericUpDown Grid.Column="3" Value="{Binding AwgJmin}" Minimum="1" Maximum="1279" FormatString="0" ShowButtonSpinner="False" Margin="0,0,10,0" />
+              <TextBlock Grid.Column="4" Text="Jmax:" VerticalAlignment="Center" Margin="0,0,6,0" />
+              <NumericUpDown Grid.Column="5" Value="{Binding AwgJmax}" Minimum="2" Maximum="1280" FormatString="0" ShowButtonSpinner="False" />
+            </Grid>
+
+            <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*,Auto,*" RowDefinitions="Auto">
+              <TextBlock Grid.Column="0" Text="S1:" VerticalAlignment="Center" Margin="0,0,5,0" />
+              <NumericUpDown Grid.Column="1" Value="{Binding AwgS1}" Minimum="0" Maximum="1132" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="2" Text="S2:" VerticalAlignment="Center" Margin="0,0,5,0" />
+              <NumericUpDown Grid.Column="3" Value="{Binding AwgS2}" Minimum="0" Maximum="1188" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="4" Text="S3:" VerticalAlignment="Center" Margin="0,0,5,0" />
+              <NumericUpDown Grid.Column="5" Value="{Binding AwgS3}" Minimum="0" Maximum="1132" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
+              <TextBlock Grid.Column="6" Text="S4:" VerticalAlignment="Center" Margin="0,0,5,0" />
+              <NumericUpDown Grid.Column="7" Value="{Binding AwgS4}" Minimum="0" Maximum="1188" FormatString="0" ShowButtonSpinner="False" />
+            </Grid>
+
+            <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto">
+              <TextBlock Grid.Row="0" Grid.Column="0" Text="H1:" VerticalAlignment="Center" Margin="0,0,6,6" />
+              <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding AwgH1}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,10,6" />
+              <TextBlock Grid.Row="0" Grid.Column="2" Text="H2:" VerticalAlignment="Center" Margin="0,0,6,6" />
+              <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding AwgH2}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
+
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="H3:" VerticalAlignment="Center" Margin="0,0,6,0" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding AwgH3}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,10,0" />
+              <TextBlock Grid.Row="1" Grid.Column="2" Text="H4:" VerticalAlignment="Center" Margin="0,0,6,0" />
+              <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding AwgH4}" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+            </Grid>
+
+            <StackPanel Spacing="4" IsVisible="{Binding IsAwg31}">
+              <TextBlock Text="HeaderProtectionKey (AWG 3.1, требует S1–S4 ≥ 12):" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBox Grid.Column="0" Text="{Binding AwgHeaderProtectionKey}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,8,0" />
+                <Button Grid.Column="1" Content="Новый ключ" FontSize="11" Padding="10,3" Command="{Binding RegenerateHeaderKeyCommand}" />
+              </Grid>
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+              <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                <TextBlock Grid.Column="0" Text="I1 (клиентский CPS-пакет, опционально):" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Content="QUIC" FontSize="10" Padding="6,2" Margin="0,0,4,0" Command="{Binding SetI1PresetCommand}" CommandParameter="QUIC" />
+                <Button Grid.Column="2" Content="DNS" FontSize="10" Padding="6,2" Margin="0,0,4,0" Command="{Binding SetI1PresetCommand}" CommandParameter="DNS" />
+                <Button Grid.Column="3" Content="✕" FontSize="10" Padding="6,2" Command="{Binding SetI1PresetCommand}" CommandParameter="Clear" />
+              </Grid>
+              <TextBox Text="{Binding AwgI1}" Watermark="Пусто или шаблон CPS, например &lt;b 0x...&gt;" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
 
         <Border Classes="card" Background="{DynamicResource SurfaceBannerBrush}">
           <StackPanel Spacing="6">
-            <TextBlock Text="Выделенные клиентские подсети (WireGuard Hub)" FontWeight="SemiBold" FontSize="12" />
+            <TextBlock Text="Выделенные клиентские подсети (Hub)" FontWeight="SemiBold" FontSize="12" />
             <Grid ColumnDefinitions="95,*" RowDefinitions="Auto,Auto,Auto">
               <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 /24:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,4" />
               <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Ipv4SubnetPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,4" />

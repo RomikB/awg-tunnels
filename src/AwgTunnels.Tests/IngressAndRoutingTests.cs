@@ -220,10 +220,161 @@ public sealed class IngressAndRoutingTests : IDisposable
         Assert.Equal(1, v1Summary.ServersAdded);
     }
 
+    [Fact]
+    public async Task AwgObfuscationParams_ValidatesV31AndV20_AndSettingsRoundTrip()
+    {
+        var customSettings = new AppSettings
+        {
+            DefaultAwgVersion = AwgVersion.V2_0,
+            AwgJcMin = 4,
+            AwgJcMax = 7,
+            AwgJminMin = 30,
+            AwgJminMax = 60,
+            AwgJmaxMin = 150,
+            AwgJmaxMax = 250,
+            AwgSPaddingMin = 20,
+            AwgSPaddingMax = 50,
+            AwgS4Min = 14,
+            AwgS4Max = 22,
+            DefaultAwgMtu = 1340,
+            AwgDefaultI1 = AwgObfuscationParams.PresetDnsI1
+        };
+        await _settingsRepo.SaveAsync(customSettings);
+        var loaded = await _settingsRepo.GetAsync();
+        Assert.Equal(AwgVersion.V2_0, loaded.DefaultAwgVersion);
+        Assert.Equal(4, loaded.AwgJcMin);
+        Assert.Equal(1340, loaded.DefaultAwgMtu);
+        Assert.Equal(AwgObfuscationParams.PresetDnsI1, loaded.AwgDefaultI1);
+
+        // Random generation for both 3.1 (default) and 2.0 must always pass validation
+        for (var i = 0; i < 15; i++)
+        {
+            var p31 = AwgObfuscationParams.GenerateRandom(AwgVersion.V3_1);
+            Assert.Equal(AwgVersion.V3_1, p31.Version);
+            Assert.NotNull(p31.HeaderProtectionKey);
+            Assert.Equal("1", p31.H1);
+            Assert.Equal("4", p31.H4);
+            Assert.True(p31.S1 >= 12 && p31.S2 >= 12 && p31.S3 >= 12 && p31.S4 >= 12);
+            Assert.Empty(p31.Validate());
+
+            var p20 = AwgObfuscationParams.GenerateRandom(AwgVersion.V2_0, loaded);
+            Assert.Equal(AwgVersion.V2_0, p20.Version);
+            Assert.Null(p20.HeaderProtectionKey);
+            Assert.Contains('-', p20.H1);
+            Assert.Equal(AwgObfuscationParams.PresetDnsI1, p20.I1);
+            Assert.Empty(p20.Validate());
+        }
+
+        var invalidV31 = new AwgObfuscationParams
+        {
+            Version = AwgVersion.V3_1,
+            Jc = 4,
+            Jmin = 40,
+            Jmax = 120,
+            S1 = 20,
+            S2 = 76, // S1 + 56 == S2
+            S3 = 16,
+            S4 = 8,  // < 12 forbidden with HeaderProtectionKey
+            H1 = "1",
+            H2 = "2",
+            H3 = "3",
+            H4 = "4",
+            HeaderProtectionKey = null
+        };
+        var e31 = invalidV31.Validate();
+        Assert.Contains(e31, e => e.Contains("HeaderProtectionKey"));
+        Assert.Contains(e31, e => e.Contains("не менее 12"));
+        Assert.Contains(e31, e => e.Contains("S1 + 56"));
+
+        var invalidV20 = new AwgObfuscationParams
+        {
+            Version = AwgVersion.V2_0,
+            Jc = 4,
+            Jmin = 100,
+            Jmax = 50,
+            S1 = 20,
+            S2 = 30,
+            S3 = 16,
+            S4 = 12,
+            H1 = "1000-2000",
+            H2 = "1500-2500", // overlaps H1
+            H3 = "3",         // < 5 forbidden in 2.0
+            H4 = "4000-5000"
+        };
+        var e20 = invalidV20.Validate();
+        Assert.Contains(e20, e => e.Contains("Jmax"));
+        Assert.Contains(e20, e => e.Contains("пересекаться"));
+        Assert.Contains(e20, e => e.Contains("H3"));
+    }
+
+    [Fact]
+    public async Task AmneziaWgIngress_SyncsWithParamsBuildsConfigAndRoutesOverWgTunnel()
+    {
+        var s1 = new Server { Slug = "s1", Name = "S1", Ipv4Address = "1.1.1.1", HasWg = true, HasWgQuick = true, HasAwg = true, HasAwgQuick = true, HasNft = true };
+        var s2 = new Server { Slug = "s2", Name = "S2", Ipv4Address = "2.2.2.2", HasWg = true, HasWgQuick = true, HasNft = true };
+        await _serverRepo.UpsertAsync(s1);
+        await _serverRepo.UpsertAsync(s2);
+
+        var t12 = new Tunnel
+        {
+            ServerAId = s1.Id,
+            ServerBId = s2.Id,
+            InterfaceA = "wg-s2-4o1",
+            InterfaceB = "wg-s1-4i1",
+            SubnetIndex = 0,
+            Ipv4Subnet = "10.200.0.0/30",
+            Ipv4A = "10.200.0.1/30",
+            Ipv4B = "10.200.0.2/30",
+            Ipv6Subnet = "fd42::1:0/126",
+            Ipv6A = "fd42::1:1/126",
+            Ipv6B = "fd42::1:2/126",
+            ListenPort = 51820
+        };
+        await _tunnelRepo.UpsertAsync(t12);
+
+        var settings = await _settingsRepo.GetAsync();
+        var fake = new FakeRoutingSshClient();
+        var ingOrch = new IngressOrchestrator(fake, _serverRepo, _ingressRepo);
+        var routeOrch = new RoutingOrchestrator(fake, _serverRepo, _tunnelRepo, _ingressRepo, _routeRepo);
+
+        var awgNode = IngressOrchestrator.BuildNodeDraft(s1, TunnelProtocol.AmneziaWg, TransportAddressFamily.Ipv4, settings, [t12], []);
+        Assert.StartsWith("awg-in-", awgNode.InterfaceName);
+        Assert.NotNull(awgNode.AwgParamsJson);
+
+        await ingOrch.SyncNodeAsync(awgNode, s1, settings);
+        Assert.Equal("awg-pub-s1=", s1.AwgPublicKey);
+
+        var client = IngressOrchestrator.BuildClientDraft(awgNode, "awg-phone", []);
+        await ingOrch.SaveClientAndSyncAsync(awgNode, client, s1, settings);
+
+        Assert.Equal(2, fake.AwgIngressSyncCalls.Count);
+        Assert.NotNull(fake.AwgIngressSyncCalls[1].AwgParams);
+        Assert.Single(fake.AwgIngressSyncCalls[1].Peers);
+
+        var conf = ClientConfigBuilder.Build(awgNode, client, s1);
+        Assert.Contains("PublicKey = awg-pub-s1=", conf);
+        Assert.Contains("Jc = ", conf);
+        Assert.Contains("H4 = ", conf);
+
+        await _routeRepo.UpsertAsync(new RouteChain
+        {
+            IngressNodeId = awgNode.Id,
+            Name = "AWG->WG->S2",
+            ExitIpv6Enabled = true,
+            Hops = [new RouteHop { HopOrder = 0, TunnelId = t12.Id, FromServerId = s1.Id, ToServerId = s2.Id }]
+        });
+
+        var summary = await routeOrch.ApplyAllRoutesAsync(settings);
+        Assert.Equal(2, summary.AppliedServers);
+        Assert.Contains(fake.RouteSyncCalls, c => c.Slug == "s1" && c.Manifest.Contains(awgNode.InterfaceName));
+        Assert.Contains(fake.RouteSyncCalls, c => c.Slug == "s2" && c.Manifest.Contains("EXIT"));
+    }
+
     private sealed class FakeRoutingSshClient : ISshMasterClient
     {
         public event Action<CommandLogEntry>? CommandLogged { add { } remove { } }
         public List<WgIngressSyncRequest> IngressSyncCalls { get; } = [];
+        public List<WgIngressSyncRequest> AwgIngressSyncCalls { get; } = [];
         public List<(string Slug, string Iface, bool Enabled)> TransitCalls { get; } = [];
         public List<(string Slug, string Manifest)> RouteSyncCalls { get; } = [];
 
@@ -249,6 +400,17 @@ public sealed class IngressAndRoutingTests : IDisposable
             Task.FromResult(new WgDeleteResult { Ok = true, InterfaceName = interfaceName, Deleted = true });
         public Task<WgStatusResult> GetWgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
             Task.FromResult(new WgStatusResult { Ok = true, WgInstalled = true });
+        public Task<WgKeyEnsureResult> EnsureAwgKeyAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
+            Task.FromResult(new WgKeyEnsureResult { Ok = true, Created = true, PublicKey = $"awg-pub-{server.Slug}=" });
+        public Task<WgIngressSyncResult> SyncAwgIngressAsync(Server server, AppSettings settings, WgIngressSyncRequest request, CancellationToken ct = default)
+        {
+            AwgIngressSyncCalls.Add(request);
+            return Task.FromResult(new WgIngressSyncResult { Ok = true, InterfaceName = request.InterfaceName, ListenPort = request.ListenPort, PeerCount = request.Peers.Count });
+        }
+        public Task<WgDeleteResult> DeleteAwgInterfaceAsync(Server server, AppSettings settings, string interfaceName, CancellationToken ct = default) =>
+            Task.FromResult(new WgDeleteResult { Ok = true, InterfaceName = interfaceName, Deleted = true });
+        public Task<AwgStatusResult> GetAwgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
+            Task.FromResult(new AwgStatusResult { Ok = true, AwgInstalled = true });
         public Task<RouteSyncResult> SyncRoutesAsync(Server server, AppSettings settings, string manifest, CancellationToken ct = default)
         {
             RouteSyncCalls.Add((server.Slug, manifest));

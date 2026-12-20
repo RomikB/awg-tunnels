@@ -75,7 +75,15 @@ public sealed partial class IngressNodeItemViewModel : ObservableObject
         Model = model;
         IsEnabled = model.IsEnabled;
         InterfaceName = model.InterfaceName;
-        ProtocolDisplay = model.Protocol == TunnelProtocol.AmneziaWg ? "AWG" : "WG";
+        if (model.Protocol == TunnelProtocol.AmneziaWg)
+        {
+            var awg = AwgObfuscationParams.TryParse(model.AwgParamsJson);
+            ProtocolDisplay = awg?.Version == AwgVersion.V2_0 ? "AWG 2.0" : "AWG 3.1";
+        }
+        else
+        {
+            ProtocolDisplay = "WG";
+        }
         ListenPort = model.ListenPort;
         ServerSlug = server?.Slug ?? "?";
 

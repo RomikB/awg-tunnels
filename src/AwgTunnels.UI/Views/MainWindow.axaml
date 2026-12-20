@@ -34,7 +34,7 @@
         </StackPanel>
 
         <StackPanel DockPanel.Dock="Bottom" Spacing="4" Margin="4,0">
-          <TextBlock Text="awg-tunnels · v0.5.0" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
+          <TextBlock Text="awg-tunnels · v0.6.0" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" />
           <TextBlock Text="{Binding DatabasePath}" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding DatabasePath}" />
         </StackPanel>
       </DockPanel>
@@ -967,6 +967,68 @@
                     <ComboBoxItem Content="Тёмная" />
                     <ComboBoxItem Content="Светлая" />
                   </ComboBox>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Text="Генерация AmneziaWG (по умолчанию для новых узлов)" FontWeight="SemiBold" />
+                <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="Версия AWG" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <ComboBox Grid.Row="0" Grid.Column="1" SelectedIndex="{Binding DefaultAwgVersionIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+                    <ComboBoxItem Content="AmneziaWG 3.1 (HeaderProtectionKey, по умолчанию)" />
+                    <ComboBoxItem Content="AmneziaWG 2.0 (совместимый режим, диапазоны H1–H4)" />
+                  </ComboBox>
+
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="Jc (мин / макс)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                    <NumericUpDown Value="{Binding AwgJcMin}" Minimum="1" Maximum="128" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                    <TextBlock Text="—" VerticalAlignment="Center" />
+                    <NumericUpDown Value="{Binding AwgJcMax}" Minimum="1" Maximum="128" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                  </StackPanel>
+
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="Jmin (мин / макс)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                    <NumericUpDown Value="{Binding AwgJminMin}" Minimum="1" Maximum="1278" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                    <TextBlock Text="—" VerticalAlignment="Center" />
+                    <NumericUpDown Value="{Binding AwgJminMax}" Minimum="1" Maximum="1278" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                  </StackPanel>
+
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="Jmax (мин / макс)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                    <NumericUpDown Value="{Binding AwgJmaxMin}" Minimum="2" Maximum="1280" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                    <TextBlock Text="—" VerticalAlignment="Center" />
+                    <NumericUpDown Value="{Binding AwgJmaxMax}" Minimum="2" Maximum="1280" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                  </StackPanel>
+
+                  <TextBlock Grid.Row="4" Grid.Column="0" Text="S1–S3 (мин / макс)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                    <NumericUpDown Value="{Binding AwgSPaddingMin}" Minimum="0" Maximum="1132" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                    <TextBlock Text="—" VerticalAlignment="Center" />
+                    <NumericUpDown Value="{Binding AwgSPaddingMax}" Minimum="0" Maximum="1132" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                    <TextBlock Text="(для 3.1 автоматически ≥ 12)" FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+
+                  <TextBlock Grid.Row="5" Grid.Column="0" Text="S4 (Data, мин / макс)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                    <NumericUpDown Value="{Binding AwgS4Min}" Minimum="0" Maximum="1188" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                    <TextBlock Text="—" VerticalAlignment="Center" />
+                    <NumericUpDown Value="{Binding AwgS4Max}" Minimum="0" Maximum="1188" FormatString="0" ShowButtonSpinner="False" Width="85" />
+                  </StackPanel>
+
+                  <TextBlock Grid.Row="6" Grid.Column="0" Text="MTU по умолчанию" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding DefaultAwgMtuText}" Watermark="1360 (или пусто для авто)" Width="180" HorizontalAlignment="Left" Margin="0,0,0,8" />
+
+                  <TextBlock Grid.Row="7" Grid.Column="0" Text="I1 шаблон (клиенты)" VerticalAlignment="Center" Margin="0,0,12,0" />
+                  <StackPanel Grid.Row="7" Grid.Column="1" Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Button Content="QUIC" FontSize="11" Padding="8,2" Command="{Binding SetDefaultAwgI1PresetCommand}" CommandParameter="QUIC" />
+                      <Button Content="DNS" FontSize="11" Padding="8,2" Command="{Binding SetDefaultAwgI1PresetCommand}" CommandParameter="DNS" />
+                      <Button Content="Очистить" FontSize="11" Padding="8,2" Command="{Binding SetDefaultAwgI1PresetCommand}" CommandParameter="Clear" />
+                    </StackPanel>
+                    <TextBox Text="{Binding AwgDefaultI1}" Watermark="Опционально — добавляется только в клиентский .conf / QR" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+                  </StackPanel>
                 </Grid>
               </StackPanel>
             </Border>

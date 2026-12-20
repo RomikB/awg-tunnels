@@ -49,3 +49,9 @@ public enum IngressDirection
     InboundListener = 0,
     OutboundInitiator = 1
 }
+
+public enum AwgVersion
+{
+    V2_0 = 20,
+    V3_1 = 31
+}

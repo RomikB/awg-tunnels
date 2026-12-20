@@ -43,7 +43,7 @@
       <DockPanel Grid.Column="2">
         <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,8">
           <TextBlock Text="{Binding HeaderText}" FontWeight="SemiBold" FontSize="13" FontFamily="Consolas,Menlo,monospace" />
-          <TextBlock Text="Отсканируйте QR-код в приложении WireGuard или сохраните .conf файл."
+          <TextBlock Text="Отсканируйте QR-код в приложении WireGuard / AmneziaWG или сохраните .conf файл."
                      FontSize="11" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" />
         </StackPanel>
 

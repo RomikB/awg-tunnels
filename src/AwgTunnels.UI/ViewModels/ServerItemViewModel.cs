@@ -106,7 +106,8 @@ public sealed partial class ServerItemViewModel : ObservableObject
         var tools = new List<string>(4);
         if (Model.HasWg && Model.HasWgQuick) tools.Add("WG");
         else if (Model.HasWg) tools.Add("wg");
-        if (Model.HasAwg) tools.Add("AWG");
+        if (Model.HasAwg && Model.HasAwgQuick) tools.Add("AWG");
+        else if (Model.HasAwg) tools.Add("awg");
         if (Model.HasIperf3) tools.Add("iperf3");
         if (Model.HasNft) tools.Add("nft");
         ToolsSummary = tools.Count > 0 ? string.Join(" · ", tools) : "—";

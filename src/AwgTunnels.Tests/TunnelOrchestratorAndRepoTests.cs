@@ -187,6 +187,18 @@ public sealed class TunnelOrchestratorAndRepoTests : IDisposable
         public Task<WgStatusResult> GetWgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
             Task.FromResult(new WgStatusResult { Ok = true, WgInstalled = true, Interfaces = [] });
 
+        public Task<WgKeyEnsureResult> EnsureAwgKeyAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
+            Task.FromResult(new WgKeyEnsureResult { Ok = true, Created = true, PublicKey = $"awg-pub-{server.Slug}=" });
+
+        public Task<WgIngressSyncResult> SyncAwgIngressAsync(Server server, AppSettings settings, WgIngressSyncRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new WgIngressSyncResult { Ok = true, InterfaceName = request.InterfaceName, ListenPort = request.ListenPort, PeerCount = request.Peers.Count });
+
+        public Task<WgDeleteResult> DeleteAwgInterfaceAsync(Server server, AppSettings settings, string interfaceName, CancellationToken ct = default) =>
+            Task.FromResult(new WgDeleteResult { Ok = true, InterfaceName = interfaceName, Deleted = true });
+
+        public Task<AwgStatusResult> GetAwgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
+            Task.FromResult(new AwgStatusResult { Ok = true, AwgInstalled = true, Interfaces = [] });
+
         public Task<WgSetTransitResult> SetWgTransitAsync(Server server, AppSettings settings, string interfaceName, bool enabled, string? peerIpv4Allowed = null, string? peerIpv6Allowed = null, CancellationToken ct = default) =>
             Task.FromResult(new WgSetTransitResult { Ok = true, InterfaceName = interfaceName, Transit = enabled, Changed = true });
 
