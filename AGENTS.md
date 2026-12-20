@@ -28,7 +28,7 @@ awg-tunnels/
 │   └── ingress-and-routing-plan.md # Архитектура и чеклист входных узлов и L3 PBR маршрутизации
 ├── scripts/
 │   ├── init.sh                    # Разовая инициализация сервера от root (пользователь, ключ, sudoers, скрипт)
-│   └── awg-master.sh              # Мастер-скрипт (v0.6.0), ставится в /usr/local/sbin/awg-master (root:root, 0700)
+│   └── awg-master.sh              # Мастер-скрипт (v0.7.0), ставится в /usr/local/sbin/awg-master (root:root, 0700)
 └── src/
     ├── AwgTunnels.sln
     ├── AwgTunnels.Core/           # Бизнес-логика без зависимости от UI
@@ -59,7 +59,7 @@ awg-tunnels/
 - Права на `/usr/local/sbin/awg-master`: **`root:root`, режим `0700`** (запуск возможен **только** через `sudo`, прямой запуск возвращает `Permission denied`).
 - Правило sudoers `/etc/sudoers.d/awg-tunnels` (`0440`): **не** добавлять устаревший `Defaults:... !requiretty` — он не поддерживается в `sudo-rs` на Ubuntu 26.04.
 - `awg-master.sh` поддерживает `self-update` с проверкой `bash -n` до замены файла. При обновлении команд обязательно повышайте `SCRIPT_VERSION` и синхронизируйте `docs/protocol.md`.
-- Мастер-скрипт **не устанавливает** системные пакеты (`wireguard-tools`, `amneziawg-tools`, `iperf3`, `nftables`, `iproute2`) автоматически — пользователь ставит их сам, а скрипт возвращает понятную JSON-ошибку при их отсутствии.
+- Мастер-скрипт **не устанавливает** системные пакеты (`wireguard-tools`, `amneziawg-tools`, `iperf3`, `nftables`, `iproute2`) автоматически — скрипт возвращает понятную JSON-ошибку при их отсутствии. Опциональная установка этих утилит (включая `amneziawg` и `amneziawg-tools` из `ppa:amnezia/ppa` на Ubuntu 24.04 / 26.04) предлагается в конце `scripts/init.sh` (либо через флаги `--install-tools` / `--install-base-tools` / `--install-awg` / `--skip-tools`).
 - `wg status --json` и `awg status --json` **никогда не возвращают** приватные ключи.
 - В `route sync --manifest-b64 ""` пустая строка означает очистку правил (не читать `stdin`), чтобы вызов из клиента не зависал до таймаута.
 - В `iperf3-client` `stdout` и `stderr` разделены, чтобы нефатальные предупреждения `iperf3` (например, `UDP block size exceeds TCP MSS`) не ломали JSON-ответ.
@@ -92,7 +92,7 @@ awg-tunnels/
 - Имя входного интерфейса: `<proto>-in-<N>` (`wg-in-1`, `awg-in-1`, …; ≤ 15 символов).
 - Пулы входных узлов не пересекаются с межсерверными туннелями: IPv4 `/24` из `IngressIpv4PoolCidr` (по умолчанию `10.210.0.0/16`, шлюз `.1/24`, клиенты `.2/32..254/32`) и IPv6 `/64` из того же ULA `/48` (hextet `0x8001..0xffff`, шлюз `::1/64`, клиенты `::2/128..::fe/128`).
 - Приватные X25519-ключи устройств генерируются локально (`WgKeyGenerator`, RFC 7748) и **никогда не отправляются** на сервер (передаётся только `PublicKey`). Обновление пиров на поднятом узле выполняется live через `wg syncconf` (`wg ingress-sync`) или `awg syncconf` (`awg ingress-sync`).
-- Для входных узлов AmneziaWG (`awg-in-N`, поддерживаются **только 2.0 и 3.1 по умолчанию**, без 1.0) используется отдельный серверный ключ (`/etc/amnezia/amneziawg/server.key`, `0600`), валидируются `Jc`, `Jmin`, `Jmax`, `S1–S4`, диапазоны/значения `H1–H4` и (для 3.1) 32-байтовый Base64 `HeaderProtectionKey` с требованием `S1–S4 ≥ 12` и рекомендуемыми `H1–H4 = 1..4` (`AwgObfuscationParams`). Настройки диапазонов генерации, версии по умолчанию, `MTU` и клиентского `I1` задаются в `AppSettings` (блок «Генерация AmneziaWG» в «Настройках»). Клиентские CPS-пакеты `I1–I5` пишутся только в `.conf` / QR (`ClientConfigBuilder`), live-reload через `awg syncconf` применяется только при неизменной секции `[Interface]`.
+- Для входных узлов AmneziaWG (`awg-in-N`, поддерживаются **только 2.0 и 3.1 по умолчанию**, без 1.0) используется отдельный серверный ключ (`/etc/amnezia/amneziawg/server.key`, `0600`), валидируются `S1–S4`, диапазоны/значения `H1–H4`, а для 3.1 — 32-байтовый Base64 `HeaderProtectionKey` (`S1–S4 ≥ 12`, рекомендуемые `H1–H4 = 1..4`), `RandomTrailers` (сервер + клиенты), `DisableCookies` (только сервер) и `ContentPaddingAddition` (`0..1280` или `min-max`). Клиентские параметры `Jc`, `Jmin`, `Jmax` и CPS-пакеты `I1–I5` **не отправляются** на сервер входящих узлов — они задаются как дефолт на узле и применяются в `.conf` / QR (`ClientConfigBuilder`) с возможностью индивидуального переопределения на устройстве (`IngressClient.AwgClientOverridesJson`). Настройки диапазонов генерации, версии и опций по умолчанию, `MTU` и клиентского `I1` задаются в `AppSettings` (блок «Генерация AmneziaWG» в «Настройках»). Live-reload через `awg syncconf` применяется только при неизменной секции `[Interface]`, а `awg status --json` определяет заголовок интерфейса по смене имени (так как строка интерфейса в `awg show all dump` содержит дополнительные колонки обфускации).
 - Маршрутизация — декларативный End-to-End L3 PBR по `from <client_cidr>` с NAT только на Exit-сервере (поддерживается ветвление нескольких клиентских подсетей через один общий туннель):
   - `prio 10050`: `lookup 190` (`RETURN`-маршруты до клиентских подсетей);
   - `prio 10100..10999`: `from <client_cidr> lookup <200..299>` (`FORWARD`-маршруты к следующему туннелю цепочки);

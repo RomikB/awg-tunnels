@@ -103,6 +103,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private int _awgS4Max = 28;
     [ObservableProperty] private string _defaultAwgMtuText = "1360";
     [ObservableProperty] private string _awgDefaultI1 = string.Empty;
+    [ObservableProperty] private bool _awgDefaultRandomTrailers;
+    [ObservableProperty] private bool _awgDefaultDisableCookies;
+    [ObservableProperty] private string _awgDefaultContentPaddingAddition = string.Empty;
 
     // Ingress & Clients (Phase 3)
     [ObservableProperty] private IngressNodeItemViewModel? _selectedIngressNode;
@@ -1216,8 +1219,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         PortRangeEnd = PortRangeEnd,
         ThemeVariant = ThemeIndex == 1 ? "Light" : "Dark",
         DefaultAwgVersion = DefaultAwgVersionIndex == 1 ? AwgVersion.V2_0 : AwgVersion.V3_1,
-        AwgJcMin = Math.Clamp(AwgJcMin, 1, 128),
-        AwgJcMax = Math.Clamp(Math.Max(AwgJcMin, AwgJcMax), 1, 128),
+        AwgJcMin = Math.Clamp(AwgJcMin, 0, 128),
+        AwgJcMax = Math.Clamp(Math.Max(AwgJcMin, AwgJcMax), 0, 128),
         AwgJminMin = Math.Clamp(AwgJminMin, 1, 1278),
         AwgJminMax = Math.Clamp(Math.Max(AwgJminMin, AwgJminMax), 1, 1278),
         AwgJmaxMin = Math.Clamp(AwgJmaxMin, 2, 1280),
@@ -1227,7 +1230,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
         AwgS4Min = Math.Clamp(AwgS4Min, 0, 1188),
         AwgS4Max = Math.Clamp(Math.Max(AwgS4Min, AwgS4Max), 0, 1188),
         DefaultAwgMtu = int.TryParse(DefaultAwgMtuText.Trim(), out var mtu) && mtu is >= 1200 and <= 1500 ? mtu : null,
-        AwgDefaultI1 = string.IsNullOrWhiteSpace(AwgDefaultI1) ? null : AwgDefaultI1.Trim()
+        AwgDefaultI1 = string.IsNullOrWhiteSpace(AwgDefaultI1) ? null : AwgDefaultI1.Trim(),
+        AwgDefaultRandomTrailers = AwgDefaultRandomTrailers,
+        AwgDefaultDisableCookies = AwgDefaultDisableCookies,
+        AwgDefaultContentPaddingAddition = string.IsNullOrWhiteSpace(AwgDefaultContentPaddingAddition) ? null : AwgDefaultContentPaddingAddition.Trim()
     };
 
     private void LoadSettingsToVm(AppSettings s)
@@ -1259,6 +1265,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         AwgS4Max = s.AwgS4Max;
         DefaultAwgMtuText = s.DefaultAwgMtu?.ToString() ?? string.Empty;
         AwgDefaultI1 = s.AwgDefaultI1 ?? string.Empty;
+        AwgDefaultRandomTrailers = s.AwgDefaultRandomTrailers;
+        AwgDefaultDisableCookies = s.AwgDefaultDisableCookies;
+        AwgDefaultContentPaddingAddition = s.AwgDefaultContentPaddingAddition ?? string.Empty;
         RefreshPublicKeyPreview();
     }
 

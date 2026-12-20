@@ -191,11 +191,7 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         return result;
     }
 
-    public async Task<WgIngressSyncResult> SyncAwgIngressAsync(
-        Server server,
-        AppSettings settings,
-        WgIngressSyncRequest request,
-        CancellationToken ct = default)
+    internal static string BuildAwgIngressSyncArgs(WgIngressSyncRequest request)
     {
         var awg = request.AwgParams
             ?? throw new InvalidOperationException("Параметры обфускации AmneziaWG не заданы.");
@@ -206,14 +202,12 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         var peersText = BuildIngressPeersPayload(request.Peers);
         var peersB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(peersText));
 
+        // Do not send client-only Jc/Jmin/Jmax or I1..I5 to inbound ingress server nodes.
         var args = new StringBuilder("awg ingress-sync");
         args.Append(" --iface ").Append(ShellQuote(request.InterfaceName));
         args.Append(" --ipv4 ").Append(ShellQuote(request.GatewayIpv4Cidr));
         args.Append(" --ipv6 ").Append(ShellQuote(request.GatewayIpv6Cidr));
         args.Append(" --listen-port ").Append(request.ListenPort);
-        args.Append(" --jc ").Append(awg.Jc);
-        args.Append(" --jmin ").Append(awg.Jmin);
-        args.Append(" --jmax ").Append(awg.Jmax);
         args.Append(" --s1 ").Append(awg.S1);
         args.Append(" --s2 ").Append(awg.S2);
         args.Append(" --s3 ").Append(awg.S3);
@@ -222,13 +216,32 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         args.Append(" --h2 ").Append(ShellQuote(awg.H2.Trim()));
         args.Append(" --h3 ").Append(ShellQuote(awg.H3.Trim()));
         args.Append(" --h4 ").Append(ShellQuote(awg.H4.Trim()));
-        if (awg.Version == AwgVersion.V3_1 && !string.IsNullOrWhiteSpace(awg.HeaderProtectionKey))
-            args.Append(" --header-protection-key ").Append(ShellQuote(awg.HeaderProtectionKey.Trim()));
+        if (awg.Version == AwgVersion.V3_1)
+        {
+            if (!string.IsNullOrWhiteSpace(awg.HeaderProtectionKey))
+                args.Append(" --header-protection-key ").Append(ShellQuote(awg.HeaderProtectionKey.Trim()));
+            if (awg.RandomTrailers)
+                args.Append(" --random-trailers on");
+            if (awg.DisableCookies)
+                args.Append(" --disable-cookies on");
+            if (!string.IsNullOrWhiteSpace(awg.ContentPaddingAddition))
+                args.Append(" --content-padding-addition ").Append(ShellQuote(awg.ContentPaddingAddition.Trim()));
+        }
         if (!string.IsNullOrEmpty(peersB64))
             args.Append(" --peers-b64 ").Append(ShellQuote(peersB64));
         args.Append(" --json");
+        return args.ToString();
+    }
 
-        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args.ToString(), ct);
+    public async Task<WgIngressSyncResult> SyncAwgIngressAsync(
+        Server server,
+        AppSettings settings,
+        WgIngressSyncRequest request,
+        CancellationToken ct = default)
+    {
+        var args = BuildAwgIngressSyncArgs(request);
+
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args, ct);
         EnsureStdout(stdout, stderr, exitCode);
 
         var result = MasterScriptParser.ParseWgIngressSync(stdout);

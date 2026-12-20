@@ -12,8 +12,11 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
     private readonly AppSettings _settings;
     private readonly IngressOrchestrator _orchestrator;
     private readonly IngressClient _draft;
+    private readonly AwgObfuscationParams? _nodeAwg;
 
     public bool IsNew { get; }
+    public bool IsAmneziaWg { get; }
+    public bool IsAwg31 { get; }
     public string WindowTitle => IsNew ? $"Новое устройство ({_node.InterfaceName})" : $"Устройство: {_draft.Name}";
     public string NodeHeader => $"{_server.Slug} · {_node.InterfaceName} ({_node.Ipv4Subnet})";
     public string SaveButtonText => IsNew ? "Добавить и применить" : "Сохранить и применить";
@@ -26,6 +29,14 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
     [ObservableProperty] private string _comment = string.Empty;
     [ObservableProperty] private string _validationMessage = string.Empty;
     [ObservableProperty] private bool _isSaving;
+
+    // Optional per-client AmneziaWG overrides
+    [ObservableProperty] private bool _useCustomAwgParams;
+    [ObservableProperty] private int _awgJc = 4;
+    [ObservableProperty] private int _awgJmin = 40;
+    [ObservableProperty] private int _awgJmax = 180;
+    [ObservableProperty] private string _awgI1 = string.Empty;
+    [ObservableProperty] private string _awgContentPaddingAddition = string.Empty;
 
     public bool HasValidationMessage => !string.IsNullOrWhiteSpace(ValidationMessage);
     public event Action<IngressClient?>? CloseRequested;
@@ -43,6 +54,9 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
         _settings = settings;
         _orchestrator = orchestrator;
         IsNew = editingClient is null;
+        IsAmneziaWg = node.Protocol == TunnelProtocol.AmneziaWg;
+        _nodeAwg = IsAmneziaWg ? AwgObfuscationParams.TryParse(node.AwgParamsJson) : null;
+        IsAwg31 = IsAmneziaWg && _nodeAwg?.Version == AwgVersion.V3_1;
 
         _draft = editingClient is not null
             ? editingClient.Clone()
@@ -54,9 +68,46 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
         PublicKey = _draft.PublicKey;
         IsEnabled = _draft.IsEnabled;
         Comment = _draft.Comment ?? string.Empty;
+
+        var existingOverrides = AwgClientOverrides.TryParse(_draft.AwgClientOverridesJson);
+        if (IsAmneziaWg && existingOverrides is not null)
+        {
+            UseCustomAwgParams = true;
+            AwgJc = existingOverrides.Jc;
+            AwgJmin = existingOverrides.Jmin;
+            AwgJmax = existingOverrides.Jmax;
+            AwgI1 = existingOverrides.I1 ?? string.Empty;
+            AwgContentPaddingAddition = existingOverrides.ContentPaddingAddition ?? string.Empty;
+        }
+        else
+        {
+            UseCustomAwgParams = false;
+            ResetAwgOverridesToNode();
+        }
     }
 
     partial void OnValidationMessageChanged(string value) => OnPropertyChanged(nameof(HasValidationMessage));
+
+    [RelayCommand]
+    private void SetI1Preset(string preset)
+    {
+        AwgI1 = preset switch
+        {
+            "QUIC" => AwgObfuscationParams.PresetQuicI1,
+            "DNS" => AwgObfuscationParams.PresetDnsI1,
+            _ => string.Empty
+        };
+    }
+
+    [RelayCommand]
+    private void ResetAwgOverridesToNode()
+    {
+        AwgJc = _nodeAwg?.Jc ?? 0;
+        AwgJmin = _nodeAwg is { Jmin: > 0 } ? _nodeAwg.Jmin : 40;
+        AwgJmax = _nodeAwg is { Jmax: > 0 } ? _nodeAwg.Jmax : 180;
+        AwgI1 = _nodeAwg?.I1 ?? string.Empty;
+        AwgContentPaddingAddition = IsAwg31 ? (_nodeAwg?.ContentPaddingAddition ?? string.Empty) : string.Empty;
+    }
 
     [RelayCommand]
     private void RegenerateKeys()
@@ -75,6 +126,31 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
         {
             ValidationMessage = "Укажите имя устройства (например, phone или laptop).";
             return;
+        }
+
+        if (IsAmneziaWg && UseCustomAwgParams)
+        {
+            var ov = new AwgClientOverrides
+            {
+                Jc = AwgJc,
+                Jmin = AwgJmin,
+                Jmax = AwgJmax,
+                I1 = string.IsNullOrWhiteSpace(AwgI1) ? null : AwgI1.Trim(),
+                ContentPaddingAddition = IsAwg31 && !string.IsNullOrWhiteSpace(AwgContentPaddingAddition)
+                    ? AwgContentPaddingAddition.Trim()
+                    : null
+            };
+            var errors = ov.Validate(_nodeAwg?.Version ?? AwgVersion.V3_1);
+            if (errors.Count > 0)
+            {
+                ValidationMessage = string.Join(" ", errors);
+                return;
+            }
+            _draft.AwgClientOverridesJson = ov.ToJson();
+        }
+        else
+        {
+            _draft.AwgClientOverridesJson = null;
         }
 
         _draft.Name = Name.Trim();

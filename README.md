@@ -13,7 +13,7 @@ awg-tunnels/
 │   └── ingress-and-routing-plan.md # Ingress nodes & L3 PBR routing architecture/checklist
 ├── scripts/
 │   ├── init.sh             # Server bootstrap script (run once as root)
-│   └── awg-master.sh       # Master script installed to /usr/local/sbin/awg-master (v0.6.0)
+│   └── awg-master.sh       # Master script installed to /usr/local/sbin/awg-master (v0.7.0)
 └── src/
     ├── AwgTunnels.sln      # .NET 10 (LTS) solution
     ├── AwgTunnels.Core/    # Models, SQLite storage, JSON v2 import/export, allocators, X25519 keygen,
@@ -37,7 +37,7 @@ Local SQLite database path on Windows:
 
 ## Server initialization (Ubuntu 24.04 / 26.04)
 
-Run `scripts/init.sh` as `root` on the target server. It creates a dedicated service user (`awg-agent` by default), configures SSH key access, installs `/usr/local/sbin/awg-master` with `root:root` ownership and `0700` permissions (executable only via `sudo`), and grants passwordless `sudo` strictly for that script.
+Run `scripts/init.sh` as `root` on the target server. It creates a dedicated service user (`awg-agent` by default), configures SSH key access, installs `/usr/local/sbin/awg-master` with `root:root` ownership and `0700` permissions (executable only via `sudo`), and grants passwordless `sudo` strictly for that script. At the end, it optionally offers to install `wireguard-tools`, `nftables`, `iperf3`, and AmneziaWG (`amneziawg`, `amneziawg-tools` via `ppa:amnezia/ppa`); in non-interactive mode pass `--install-tools`, `--install-base-tools`, `--install-awg`, or `--skip-tools`.
 
 ### Interactive mode (paste a public key or auto-generate an `ed25519` keypair)
 

@@ -35,6 +35,9 @@ public sealed class AppSettings
     public int AwgS4Max { get; set; } = 28;
     public int? DefaultAwgMtu { get; set; } = 1360;
     public string? AwgDefaultI1 { get; set; }
+    public bool AwgDefaultRandomTrailers { get; set; }
+    public bool AwgDefaultDisableCookies { get; set; }
+    public string? AwgDefaultContentPaddingAddition { get; set; }
 
     public AppSettings Clone() => new()
     {
@@ -63,7 +66,10 @@ public sealed class AppSettings
         AwgS4Min = AwgS4Min,
         AwgS4Max = AwgS4Max,
         DefaultAwgMtu = DefaultAwgMtu,
-        AwgDefaultI1 = AwgDefaultI1
+        AwgDefaultI1 = AwgDefaultI1,
+        AwgDefaultRandomTrailers = AwgDefaultRandomTrailers,
+        AwgDefaultDisableCookies = AwgDefaultDisableCookies,
+        AwgDefaultContentPaddingAddition = AwgDefaultContentPaddingAddition
     };
 
     public static string GenerateRandomUlaPrefix()

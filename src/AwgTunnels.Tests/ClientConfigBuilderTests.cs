@@ -151,4 +151,135 @@ public sealed class ClientConfigBuilderTests
         Assert.Contains("H4 = 700000-800000", conf);
         Assert.DoesNotContain("HeaderProtectionKey", conf);
     }
+
+    [Fact]
+    public void Build_AmneziaWg31_IncludesRandomTrailersAndContentPaddingButNotDisableCookies()
+    {
+        var server = new Server
+        {
+            Slug = "s1",
+            Ipv4Address = "1.2.3.4",
+            AwgPublicKey = "srvAwgPub="
+        };
+        var awgParams = new AwgObfuscationParams
+        {
+            Version = AwgVersion.V3_1,
+            Jc = 4,
+            Jmin = 40,
+            Jmax = 180,
+            S1 = 20,
+            S2 = 30,
+            S3 = 18,
+            S4 = 14,
+            H1 = "1",
+            H2 = "2",
+            H3 = "3",
+            H4 = "4",
+            HeaderProtectionKey = AwgObfuscationParams.GenerateHeaderProtectionKey(),
+            RandomTrailers = true,
+            DisableCookies = true,
+            ContentPaddingAddition = "10-100"
+        };
+        var node = new IngressNode
+        {
+            Protocol = TunnelProtocol.AmneziaWg,
+            AwgParamsJson = awgParams.ToJson(),
+            EndpointFamily = TransportAddressFamily.Ipv4,
+            ListenPort = 51853
+        };
+        var client = new IngressClient
+        {
+            Name = "phone",
+            PrivateKey = "cliPriv=",
+            Ipv4Address = "10.210.4.2/32",
+            Ipv6Address = "fd42::8004::2/128"
+        };
+
+        var conf = ClientConfigBuilder.Build(node, client, server);
+
+        Assert.Contains("RandomTrailers = on", conf);
+        Assert.Contains("ContentPaddingAddition = 10-100", conf);
+        Assert.DoesNotContain("DisableCookies", conf);
+    }
+
+    [Fact]
+    public void Build_AmneziaWg31_AppliesClientOverridesAndOmitsJunkWhenJcIsZero()
+    {
+        var server = new Server
+        {
+            Slug = "s1",
+            Ipv4Address = "1.2.3.4",
+            AwgPublicKey = "srvAwgPub="
+        };
+        var awgParams = new AwgObfuscationParams
+        {
+            Version = AwgVersion.V3_1,
+            Jc = 5,
+            Jmin = 40,
+            Jmax = 180,
+            S1 = 20,
+            S2 = 30,
+            S3 = 18,
+            S4 = 14,
+            H1 = "1",
+            H2 = "2",
+            H3 = "3",
+            H4 = "4",
+            HeaderProtectionKey = AwgObfuscationParams.GenerateHeaderProtectionKey(),
+            ContentPaddingAddition = "10-50",
+            I1 = AwgObfuscationParams.PresetQuicI1
+        };
+        var node = new IngressNode
+        {
+            Protocol = TunnelProtocol.AmneziaWg,
+            AwgParamsJson = awgParams.ToJson(),
+            EndpointFamily = TransportAddressFamily.Ipv4,
+            ListenPort = 51854
+        };
+
+        var clientCustom = new IngressClient
+        {
+            Name = "router",
+            PrivateKey = "cliPriv=",
+            Ipv4Address = "10.210.5.2/32",
+            Ipv6Address = "fd42::8005::2/128",
+            AwgClientOverridesJson = new AwgClientOverrides
+            {
+                Jc = 2,
+                Jmin = 60,
+                Jmax = 140,
+                I1 = AwgObfuscationParams.PresetDnsI1,
+                ContentPaddingAddition = "20-80"
+            }.ToJson()
+        };
+
+        var confCustom = ClientConfigBuilder.Build(node, clientCustom, server);
+        Assert.Contains("Jc = 2", confCustom);
+        Assert.Contains("Jmin = 60", confCustom);
+        Assert.Contains("Jmax = 140", confCustom);
+        Assert.Contains($"I1 = {AwgObfuscationParams.PresetDnsI1}", confCustom);
+        Assert.DoesNotContain(AwgObfuscationParams.PresetQuicI1, confCustom);
+        Assert.Contains("ContentPaddingAddition = 20-80", confCustom);
+
+        var clientNoJunk = new IngressClient
+        {
+            Name = "clean",
+            PrivateKey = "cliPriv=",
+            Ipv4Address = "10.210.5.3/32",
+            Ipv6Address = "fd42::8005::3/128",
+            AwgClientOverridesJson = new AwgClientOverrides
+            {
+                Jc = 0,
+                I1 = null,
+                ContentPaddingAddition = null
+            }.ToJson()
+        };
+
+        var confNoJunk = ClientConfigBuilder.Build(node, clientNoJunk, server);
+        Assert.DoesNotContain("Jc = ", confNoJunk);
+        Assert.DoesNotContain("Jmin = ", confNoJunk);
+        Assert.DoesNotContain("Jmax = ", confNoJunk);
+        Assert.DoesNotContain("I1 = ", confNoJunk);
+        Assert.DoesNotContain("ContentPaddingAddition = ", confNoJunk);
+    }
 }

@@ -32,6 +32,9 @@ public sealed class SettingsRepository(AppDatabase db)
     private const string KeyAwgS4Max = "awg_s4_max";
     private const string KeyDefaultAwgMtu = "awg_default_mtu";
     private const string KeyAwgDefaultI1 = "awg_default_i1";
+    private const string KeyAwgDefaultRandomTrailers = "awg_default_random_trailers";
+    private const string KeyAwgDefaultDisableCookies = "awg_default_disable_cookies";
+    private const string KeyAwgDefaultContentPaddingAddition = "awg_default_content_padding_addition";
 
     public async Task<AppSettings> GetAsync(CancellationToken ct = default)
     {
@@ -128,6 +131,12 @@ public sealed class SettingsRepository(AppDatabase db)
             settings.DefaultAwgMtu = int.TryParse(v, out n) && n > 0 ? n : null;
         if (dict.TryGetValue(KeyAwgDefaultI1, out var i1))
             settings.AwgDefaultI1 = string.IsNullOrWhiteSpace(i1) ? null : i1;
+        if (dict.TryGetValue(KeyAwgDefaultRandomTrailers, out var rt))
+            settings.AwgDefaultRandomTrailers = string.Equals(rt, "1", StringComparison.Ordinal) || string.Equals(rt, "true", StringComparison.OrdinalIgnoreCase);
+        if (dict.TryGetValue(KeyAwgDefaultDisableCookies, out var dc))
+            settings.AwgDefaultDisableCookies = string.Equals(dc, "1", StringComparison.Ordinal) || string.Equals(dc, "true", StringComparison.OrdinalIgnoreCase);
+        if (dict.TryGetValue(KeyAwgDefaultContentPaddingAddition, out var cpa))
+            settings.AwgDefaultContentPaddingAddition = string.IsNullOrWhiteSpace(cpa) ? null : cpa;
 
         if (needsPersist)
             await SaveAsync(settings, ct);
@@ -167,7 +176,10 @@ public sealed class SettingsRepository(AppDatabase db)
             (KeyAwgS4Min, settings.AwgS4Min.ToString()),
             (KeyAwgS4Max, settings.AwgS4Max.ToString()),
             (KeyDefaultAwgMtu, settings.DefaultAwgMtu?.ToString() ?? string.Empty),
-            (KeyAwgDefaultI1, settings.AwgDefaultI1?.Trim() ?? string.Empty)
+            (KeyAwgDefaultI1, settings.AwgDefaultI1?.Trim() ?? string.Empty),
+            (KeyAwgDefaultRandomTrailers, settings.AwgDefaultRandomTrailers ? "1" : "0"),
+            (KeyAwgDefaultDisableCookies, settings.AwgDefaultDisableCookies ? "1" : "0"),
+            (KeyAwgDefaultContentPaddingAddition, settings.AwgDefaultContentPaddingAddition?.Trim() ?? string.Empty)
         };
 
         foreach (var (key, value) in pairs)

@@ -47,11 +47,21 @@ public static class ClientConfigBuilder
         if (node.Protocol == TunnelProtocol.AmneziaWg && !string.IsNullOrWhiteSpace(node.AwgParamsJson))
         {
             var awg = JsonSerializer.Deserialize<AwgObfuscationParams>(node.AwgParamsJson, JsonOptions);
+            var ov = AwgClientOverrides.TryParse(client.AwgClientOverridesJson);
             if (awg is not null)
             {
-                sb.Append("Jc = ").Append(awg.Jc).Append('\n');
-                sb.Append("Jmin = ").Append(awg.Jmin).Append('\n');
-                sb.Append("Jmax = ").Append(awg.Jmax).Append('\n');
+                var jc = ov is not null ? ov.Jc : awg.Jc;
+                var jmin = ov is not null ? ov.Jmin : awg.Jmin;
+                var jmax = ov is not null ? ov.Jmax : awg.Jmax;
+                var i1 = ov is not null ? ov.I1 : awg.I1;
+                var contentPadding = ov is not null ? ov.ContentPaddingAddition : awg.ContentPaddingAddition;
+
+                if (jc > 0)
+                {
+                    sb.Append("Jc = ").Append(jc).Append('\n');
+                    sb.Append("Jmin = ").Append(jmin).Append('\n');
+                    sb.Append("Jmax = ").Append(jmax).Append('\n');
+                }
                 sb.Append("S1 = ").Append(awg.S1).Append('\n');
                 sb.Append("S2 = ").Append(awg.S2).Append('\n');
                 sb.Append("S3 = ").Append(awg.S3).Append('\n');
@@ -60,9 +70,16 @@ public static class ClientConfigBuilder
                 sb.Append("H2 = ").Append(awg.H2.Trim()).Append('\n');
                 sb.Append("H3 = ").Append(awg.H3.Trim()).Append('\n');
                 sb.Append("H4 = ").Append(awg.H4.Trim()).Append('\n');
-                if (awg.Version == AwgVersion.V3_1 && !string.IsNullOrWhiteSpace(awg.HeaderProtectionKey))
-                    sb.Append("HeaderProtectionKey = ").Append(awg.HeaderProtectionKey.Trim()).Append('\n');
-                if (!string.IsNullOrWhiteSpace(awg.I1)) sb.Append("I1 = ").Append(awg.I1.Trim()).Append('\n');
+                if (awg.Version == AwgVersion.V3_1)
+                {
+                    if (!string.IsNullOrWhiteSpace(awg.HeaderProtectionKey))
+                        sb.Append("HeaderProtectionKey = ").Append(awg.HeaderProtectionKey.Trim()).Append('\n');
+                    if (awg.RandomTrailers)
+                        sb.Append("RandomTrailers = on\n");
+                    if (!string.IsNullOrWhiteSpace(contentPadding))
+                        sb.Append("ContentPaddingAddition = ").Append(contentPadding.Trim()).Append('\n');
+                }
+                if (!string.IsNullOrWhiteSpace(i1)) sb.Append("I1 = ").Append(i1.Trim()).Append('\n');
                 if (!string.IsNullOrWhiteSpace(awg.I2)) sb.Append("I2 = ").Append(awg.I2.Trim()).Append('\n');
                 if (!string.IsNullOrWhiteSpace(awg.I3)) sb.Append("I3 = ").Append(awg.I3.Trim()).Append('\n');
                 if (!string.IsNullOrWhiteSpace(awg.I4)) sb.Append("I4 = ").Append(awg.I4.Trim()).Append('\n');

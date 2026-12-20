@@ -31,6 +31,11 @@ public sealed class AwgObfuscationParams
     // AWG 3.1 header encryption key (32-byte Base64, shared between server and clients)
     public string? HeaderProtectionKey { get; set; }
 
+    // AWG 3.1 basic anti-DPI options
+    public bool RandomTrailers { get; set; }
+    public bool DisableCookies { get; set; }
+    public string? ContentPaddingAddition { get; set; }
+
     // Client-side CPS decoy packets (sent in client .conf / QR, not required on server)
     public string? I1 { get; set; }
     public string? I2 { get; set; }
@@ -47,7 +52,7 @@ public sealed class AwgObfuscationParams
 
     public static AwgObfuscationParams GenerateRandom(AwgVersion version = AwgVersion.V3_1, AppSettings? settings = null)
     {
-        var jcMin = Math.Clamp(settings?.AwgJcMin ?? 3, 1, 128);
+        var jcMin = Math.Clamp(settings?.AwgJcMin ?? 3, 0, 128);
         var jcMax = Math.Clamp(settings?.AwgJcMax ?? 6, jcMin, 128);
         var jminMin = Math.Clamp(settings?.AwgJminMin ?? 40, 1, 1278);
         var jminMax = Math.Clamp(settings?.AwgJminMax ?? 80, jminMin, 1278);
@@ -120,8 +125,38 @@ public sealed class AwgObfuscationParams
             H3 = h3,
             H4 = h4,
             HeaderProtectionKey = hpk,
+            RandomTrailers = version == AwgVersion.V3_1 && (settings?.AwgDefaultRandomTrailers ?? false),
+            DisableCookies = version == AwgVersion.V3_1 && (settings?.AwgDefaultDisableCookies ?? false),
+            ContentPaddingAddition = version == AwgVersion.V3_1 && !string.IsNullOrWhiteSpace(settings?.AwgDefaultContentPaddingAddition)
+                ? settings.AwgDefaultContentPaddingAddition.Trim()
+                : null,
             I1 = string.IsNullOrWhiteSpace(settings?.AwgDefaultI1) ? null : settings.AwgDefaultI1.Trim()
         };
+    }
+
+    public static bool TryParsePaddingAdditionRange(string? raw, out int min, out int max)
+    {
+        min = 0;
+        max = 0;
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var trimmed = raw.Trim();
+        var dash = trimmed.IndexOf('-');
+        if (dash < 0)
+        {
+            if (!int.TryParse(trimmed, out var single) || single is < 0 or > 1280)
+                return false;
+            min = single;
+            max = single;
+            return true;
+        }
+
+        var left = trimmed[..dash].Trim();
+        var right = trimmed[(dash + 1)..].Trim();
+        if (!int.TryParse(left, out min) || !int.TryParse(right, out max))
+            return false;
+        return min >= 0 && max <= 1280 && min <= max;
     }
 
     public static bool TryParseHeaderRange(string? raw, out uint min, out uint max)
@@ -154,9 +189,12 @@ public sealed class AwgObfuscationParams
         var errors = new List<string>();
         if (!Enum.IsDefined(Version))
             errors.Add("Поддерживаются только AmneziaWG 2.0 и 3.1.");
-        if (Jc is < 1 or > 128) errors.Add("Jc должен быть в диапазоне 1–128.");
-        if (Jmin is < 1 or >= 1280) errors.Add("Jmin должен быть в диапазоне 1–1279.");
-        if (Jmax <= Jmin || Jmax > 1280) errors.Add("Jmax должен быть больше Jmin и не превышать 1280.");
+        if (Jc is < 0 or > 128) errors.Add("Jc должен быть в диапазоне 0–128.");
+        if (Jc > 0)
+        {
+            if (Jmin is < 1 or >= 1280) errors.Add("Jmin должен быть в диапазоне 1–1279.");
+            if (Jmax <= Jmin || Jmax > 1280) errors.Add("Jmax должен быть больше Jmin и не превышать 1280.");
+        }
         if (S1 is < 0 or > 1132) errors.Add("S1 должен быть в диапазоне 0–1132.");
         if (S2 is < 0 or > 1188) errors.Add("S2 должен быть в диапазоне 0–1188.");
         if (S1 + 56 == S2) errors.Add("S1 + 56 не должно равняться S2.");
@@ -171,10 +209,15 @@ public sealed class AwgObfuscationParams
                 errors.Add("Для AmneziaWG 3.1 требуется 32-байтовый Base64 ключ HeaderProtectionKey.");
             if (S1 < 12 || S2 < 12 || S3 < 12 || S4 < 12)
                 errors.Add("Для AmneziaWG 3.1 (HeaderProtectionKey) значения S1, S2, S3 и S4 должны быть не менее 12.");
+            if (!string.IsNullOrWhiteSpace(ContentPaddingAddition) && !TryParsePaddingAdditionRange(ContentPaddingAddition, out _, out _))
+                errors.Add("ContentPaddingAddition должно быть числом или диапазоном min-max (0–1280).");
         }
-        else if (!string.IsNullOrWhiteSpace(HeaderProtectionKey))
+        else
         {
-            errors.Add("HeaderProtectionKey поддерживается только в профиле AmneziaWG 3.1.");
+            if (!string.IsNullOrWhiteSpace(HeaderProtectionKey))
+                errors.Add("HeaderProtectionKey поддерживается только в профиле AmneziaWG 3.1.");
+            if (RandomTrailers || DisableCookies || !string.IsNullOrWhiteSpace(ContentPaddingAddition))
+                errors.Add("Параметры RandomTrailers, DisableCookies и ContentPaddingAddition поддерживаются только в AmneziaWG 3.1.");
         }
 
         var hValues = new[] { H1, H2, H3, H4 };
@@ -294,6 +337,59 @@ public sealed class IngressNode
     };
 }
 
+public sealed class AwgClientOverrides
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    public int Jc { get; set; }
+    public int Jmin { get; set; } = 40;
+    public int Jmax { get; set; } = 180;
+    public string? I1 { get; set; }
+    public string? ContentPaddingAddition { get; set; }
+
+    public List<string> Validate(AwgVersion version)
+    {
+        var errors = new List<string>();
+        if (Jc is < 0 or > 128)
+            errors.Add("Jc должен быть в диапазоне 0–128.");
+        if (Jc > 0)
+        {
+            if (Jmin is < 1 or >= 1280)
+                errors.Add("Jmin должен быть в диапазоне 1–1279.");
+            if (Jmax <= Jmin || Jmax > 1280)
+                errors.Add("Jmax должен быть больше Jmin и не превышать 1280.");
+        }
+        if (!string.IsNullOrWhiteSpace(ContentPaddingAddition))
+        {
+            if (version != AwgVersion.V3_1)
+                errors.Add("ContentPaddingAddition поддерживается только в AmneziaWG 3.1.");
+            else if (!AwgObfuscationParams.TryParsePaddingAdditionRange(ContentPaddingAddition, out _, out _))
+                errors.Add("ContentPaddingAddition должно быть числом или диапазоном min-max (0–1280).");
+        }
+        return errors;
+    }
+
+    public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+
+    public static AwgClientOverrides? TryParse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<AwgClientOverrides>(json, JsonOptions);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
 public sealed class IngressClient
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -309,6 +405,9 @@ public sealed class IngressClient
     public string? RemoteEndpoint { get; set; }
     public int? KeepaliveSeconds { get; set; }
     public string? ExtraAllowedIps { get; set; }
+
+    // Optional per-client AmneziaWG overrides (Jc/Jmin/Jmax/I1/ContentPaddingAddition)
+    public string? AwgClientOverridesJson { get; set; }
 
     public bool IsEnabled { get; set; } = true;
     public string? Comment { get; set; }
@@ -330,6 +429,7 @@ public sealed class IngressClient
         RemoteEndpoint = RemoteEndpoint,
         KeepaliveSeconds = KeepaliveSeconds,
         ExtraAllowedIps = ExtraAllowedIps,
+        AwgClientOverridesJson = AwgClientOverridesJson,
         IsEnabled = IsEnabled,
         Comment = Comment,
         CreatedUtc = CreatedUtc

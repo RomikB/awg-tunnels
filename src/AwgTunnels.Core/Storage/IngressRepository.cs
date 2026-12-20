@@ -148,11 +148,11 @@ public sealed class IngressRepository(AppDatabase db)
             INSERT INTO ingress_clients (
                 id, ingress_node_id, name, private_key, public_key, host_index,
                 ipv4_address, ipv6_address, remote_endpoint, keepalive_seconds, extra_allowed_ips,
-                is_enabled, comment, created_utc
+                awg_client_overrides_json, is_enabled, comment, created_utc
             ) VALUES (
                 $id, $ingress_node_id, $name, $private_key, $public_key, $host_index,
                 $ipv4_address, $ipv6_address, $remote_endpoint, $keepalive_seconds, $extra_allowed_ips,
-                $is_enabled, $comment, $created_utc
+                $awg_client_overrides_json, $is_enabled, $comment, $created_utc
             )
             ON CONFLICT(id) DO UPDATE SET
                 ingress_node_id = excluded.ingress_node_id,
@@ -165,6 +165,7 @@ public sealed class IngressRepository(AppDatabase db)
                 remote_endpoint = excluded.remote_endpoint,
                 keepalive_seconds = excluded.keepalive_seconds,
                 extra_allowed_ips = excluded.extra_allowed_ips,
+                awg_client_overrides_json = excluded.awg_client_overrides_json,
                 is_enabled = excluded.is_enabled,
                 comment = excluded.comment;
             """;
@@ -180,6 +181,7 @@ public sealed class IngressRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$remote_endpoint", ToDbNull(client.RemoteEndpoint));
         cmd.Parameters.AddWithValue("$keepalive_seconds", client.KeepaliveSeconds.HasValue ? client.KeepaliveSeconds.Value : DBNull.Value);
         cmd.Parameters.AddWithValue("$extra_allowed_ips", ToDbNull(client.ExtraAllowedIps));
+        cmd.Parameters.AddWithValue("$awg_client_overrides_json", ToDbNull(client.AwgClientOverridesJson));
         cmd.Parameters.AddWithValue("$is_enabled", client.IsEnabled ? 1 : 0);
         cmd.Parameters.AddWithValue("$comment", ToDbNull(client.Comment));
         cmd.Parameters.AddWithValue("$created_utc", client.CreatedUtc.ToString("O"));
@@ -283,6 +285,7 @@ public sealed class IngressRepository(AppDatabase db)
         RemoteEndpoint = GetNullableString(r, "remote_endpoint"),
         KeepaliveSeconds = GetNullableInt(r, "keepalive_seconds"),
         ExtraAllowedIps = GetNullableString(r, "extra_allowed_ips"),
+        AwgClientOverridesJson = GetNullableString(r, "awg_client_overrides_json"),
         IsEnabled = r.GetInt32(r.GetOrdinal("is_enabled")) != 0,
         Comment = GetNullableString(r, "comment"),
         CreatedUtc = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_utc")))

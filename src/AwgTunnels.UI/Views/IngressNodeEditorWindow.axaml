@@ -92,7 +92,7 @@
         </Grid>
 
         <Border Classes="card" IsVisible="{Binding IsAmneziaWg}" Background="{DynamicResource SurfaceBannerBrush}">
-          <StackPanel Spacing="8">
+          <StackPanel Spacing="10">
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Grid.Column="0" Text="Параметры обфускации AmneziaWG (2.0 / 3.1)"
                          FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" />
@@ -108,54 +108,77 @@
               </ComboBox>
             </Grid>
 
-            <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*" RowDefinitions="Auto">
-              <TextBlock Grid.Column="0" Text="Jc:" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <NumericUpDown Grid.Column="1" Value="{Binding AwgJc}" Minimum="1" Maximum="128" FormatString="0" ShowButtonSpinner="False" Margin="0,0,10,0" />
-              <TextBlock Grid.Column="2" Text="Jmin:" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <NumericUpDown Grid.Column="3" Value="{Binding AwgJmin}" Minimum="1" Maximum="1279" FormatString="0" ShowButtonSpinner="False" Margin="0,0,10,0" />
-              <TextBlock Grid.Column="4" Text="Jmax:" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <NumericUpDown Grid.Column="5" Value="{Binding AwgJmax}" Minimum="2" Maximum="1280" FormatString="0" ShowButtonSpinner="False" />
-            </Grid>
+            <StackPanel Spacing="8">
+              <TextBlock Text="Сервер и клиенты (синхронизируются на сервер)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
 
-            <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*,Auto,*" RowDefinitions="Auto">
-              <TextBlock Grid.Column="0" Text="S1:" VerticalAlignment="Center" Margin="0,0,5,0" />
-              <NumericUpDown Grid.Column="1" Value="{Binding AwgS1}" Minimum="0" Maximum="1132" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
-              <TextBlock Grid.Column="2" Text="S2:" VerticalAlignment="Center" Margin="0,0,5,0" />
-              <NumericUpDown Grid.Column="3" Value="{Binding AwgS2}" Minimum="0" Maximum="1188" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
-              <TextBlock Grid.Column="4" Text="S3:" VerticalAlignment="Center" Margin="0,0,5,0" />
-              <NumericUpDown Grid.Column="5" Value="{Binding AwgS3}" Minimum="0" Maximum="1132" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
-              <TextBlock Grid.Column="6" Text="S4:" VerticalAlignment="Center" Margin="0,0,5,0" />
-              <NumericUpDown Grid.Column="7" Value="{Binding AwgS4}" Minimum="0" Maximum="1188" FormatString="0" ShowButtonSpinner="False" />
-            </Grid>
-
-            <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto">
-              <TextBlock Grid.Row="0" Grid.Column="0" Text="H1:" VerticalAlignment="Center" Margin="0,0,6,6" />
-              <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding AwgH1}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,10,6" />
-              <TextBlock Grid.Row="0" Grid.Column="2" Text="H2:" VerticalAlignment="Center" Margin="0,0,6,6" />
-              <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding AwgH2}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
-
-              <TextBlock Grid.Row="1" Grid.Column="0" Text="H3:" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding AwgH3}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,10,0" />
-              <TextBlock Grid.Row="1" Grid.Column="2" Text="H4:" VerticalAlignment="Center" Margin="0,0,6,0" />
-              <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding AwgH4}" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
-            </Grid>
-
-            <StackPanel Spacing="4" IsVisible="{Binding IsAwg31}">
-              <TextBlock Text="HeaderProtectionKey (AWG 3.1, требует S1–S4 ≥ 12):" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBox Grid.Column="0" Text="{Binding AwgHeaderProtectionKey}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,8,0" />
-                <Button Grid.Column="1" Content="Новый ключ" FontSize="11" Padding="10,3" Command="{Binding RegenerateHeaderKeyCommand}" />
+              <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*,Auto,*" RowDefinitions="Auto">
+                <TextBlock Grid.Column="0" Text="S1:" VerticalAlignment="Center" Margin="0,0,5,0" />
+                <NumericUpDown Grid.Column="1" Value="{Binding AwgS1}" Minimum="0" Maximum="1132" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
+                <TextBlock Grid.Column="2" Text="S2:" VerticalAlignment="Center" Margin="0,0,5,0" />
+                <NumericUpDown Grid.Column="3" Value="{Binding AwgS2}" Minimum="0" Maximum="1188" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
+                <TextBlock Grid.Column="4" Text="S3:" VerticalAlignment="Center" Margin="0,0,5,0" />
+                <NumericUpDown Grid.Column="5" Value="{Binding AwgS3}" Minimum="0" Maximum="1132" FormatString="0" ShowButtonSpinner="False" Margin="0,0,8,0" />
+                <TextBlock Grid.Column="6" Text="S4:" VerticalAlignment="Center" Margin="0,0,5,0" />
+                <NumericUpDown Grid.Column="7" Value="{Binding AwgS4}" Minimum="0" Maximum="1188" FormatString="0" ShowButtonSpinner="False" />
               </Grid>
+
+              <Grid ColumnDefinitions="Auto,*,Auto,*" RowDefinitions="Auto,Auto">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="H1:" VerticalAlignment="Center" Margin="0,0,6,6" />
+                <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding AwgH1}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,10,6" />
+                <TextBlock Grid.Row="0" Grid.Column="2" Text="H2:" VerticalAlignment="Center" Margin="0,0,6,6" />
+                <TextBox Grid.Row="0" Grid.Column="3" Text="{Binding AwgH2}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="H3:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding AwgH3}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,10,0" />
+                <TextBlock Grid.Row="1" Grid.Column="2" Text="H4:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding AwgH4}" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+              </Grid>
+
+              <StackPanel Spacing="6" IsVisible="{Binding IsAwg31}">
+                <TextBlock Text="HeaderProtectionKey (AWG 3.1, требует S1–S4 ≥ 12):" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBox Grid.Column="0" Text="{Binding AwgHeaderProtectionKey}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,8,0" />
+                  <Button Grid.Column="1" Content="Новый ключ" FontSize="11" Padding="10,3" Command="{Binding RegenerateHeaderKeyCommand}" />
+                </Grid>
+
+                <WrapPanel Orientation="Horizontal">
+                  <CheckBox Content="RandomTrailers (сервер + клиенты)" IsChecked="{Binding AwgRandomTrailers}" Margin="0,0,16,0" FontSize="11" />
+                  <CheckBox Content="DisableCookies (защита сервера)" IsChecked="{Binding AwgDisableCookies}" FontSize="11" />
+                </WrapPanel>
+
+                <Grid ColumnDefinitions="175,*">
+                  <TextBlock Grid.Column="0" Text="ContentPaddingAddition:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <TextBox Grid.Column="1" Text="{Binding AwgContentPaddingAddition}" Watermark="Напр. 10-100 или пусто" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+                </Grid>
+              </StackPanel>
             </StackPanel>
 
-            <StackPanel Spacing="4">
-              <Grid ColumnDefinitions="*,Auto,Auto,Auto">
-                <TextBlock Grid.Column="0" Text="I1 (клиентский CPS-пакет, опционально):" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Content="QUIC" FontSize="10" Padding="6,2" Margin="0,0,4,0" Command="{Binding SetI1PresetCommand}" CommandParameter="QUIC" />
-                <Button Grid.Column="2" Content="DNS" FontSize="10" Padding="6,2" Margin="0,0,4,0" Command="{Binding SetI1PresetCommand}" CommandParameter="DNS" />
-                <Button Grid.Column="3" Content="✕" FontSize="10" Padding="6,2" Command="{Binding SetI1PresetCommand}" CommandParameter="Clear" />
+            <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+            <StackPanel Spacing="6">
+              <TextBlock Text="Шаблон для клиентов (в .conf / QR, на сервер не отправляется)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+
+              <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*" RowDefinitions="Auto">
+                <TextBlock Grid.Column="0" Text="Jc:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <NumericUpDown Grid.Column="1" Value="{Binding AwgJc}" Minimum="0" Maximum="128" FormatString="0" ShowButtonSpinner="False" Margin="0,0,10,0" />
+                <TextBlock Grid.Column="2" Text="Jmin:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <NumericUpDown Grid.Column="3" Value="{Binding AwgJmin}" Minimum="1" Maximum="1279" FormatString="0" ShowButtonSpinner="False" Margin="0,0,10,0" />
+                <TextBlock Grid.Column="4" Text="Jmax:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <NumericUpDown Grid.Column="5" Value="{Binding AwgJmax}" Minimum="2" Maximum="1280" FormatString="0" ShowButtonSpinner="False" />
               </Grid>
-              <TextBox Text="{Binding AwgI1}" Watermark="Пусто или шаблон CPS, например &lt;b 0x...&gt;" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+
+              <StackPanel Spacing="4">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                  <TextBlock Grid.Column="0" Text="I1 (клиентский CPS-пакет, опционально):" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Content="QUIC" FontSize="10" Padding="6,2" Margin="0,0,4,0" Command="{Binding SetI1PresetCommand}" CommandParameter="QUIC" />
+                  <Button Grid.Column="2" Content="DNS" FontSize="10" Padding="6,2" Margin="0,0,4,0" Command="{Binding SetI1PresetCommand}" CommandParameter="DNS" />
+                  <Button Grid.Column="3" Content="✕" FontSize="10" Padding="6,2" Command="{Binding SetI1PresetCommand}" CommandParameter="Clear" />
+                </Grid>
+                <TextBox Text="{Binding AwgI1}" Watermark="Пусто или шаблон CPS, например &lt;b 0x...&gt;" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+              </StackPanel>
+
+              <TextBlock Text="Можно переопределить индивидуально в настройках каждого устройства. Jc = 0 отключает junk-пакеты."
+                         FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" TextWrapping="Wrap" />
             </StackPanel>
           </StackPanel>
         </Border>

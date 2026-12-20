@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_VERSION="0.6.0"
+readonly SCRIPT_VERSION="0.7.0"
 readonly SELF_PATH="/usr/local/sbin/awg-master"
 readonly DEFAULT_REPO="RomikB/awg-tunnels"
 readonly DEFAULT_REF="main"
@@ -51,7 +51,7 @@ Commands:
   wg status [--json]     Return live status of all WireGuard interfaces (no private keys)
   awg key-ensure [--json]
                          Ensure server AmneziaWG keypair exists and return public key
-  awg ingress-sync --iface <name> --ipv4 <gw/24> --ipv6 <gw/64> --listen-port <port> --jc <n> --jmin <n> --jmax <n> --s1 <n> --s2 <n> --h1 <n> --h2 <n> --h3 <n> --h4 <n> [options]
+  awg ingress-sync --iface <name> --ipv4 <gw/24> --ipv6 <gw/64> --listen-port <port> --s1 <n> --s2 <n> --s3 <n> --s4 <n> --h1 <val> --h2 <val> --h3 <val> --h4 <val> [--jc <n> --jmin <n> --jmax <n>] [--header-protection-key <b64>] [--random-trailers on|off] [--disable-cookies on|off] [--content-padding-addition <uint|min-max>] [options]
                          Create or live-sync (awg syncconf) an ingress AmneziaWG hub interface
   awg delete --iface <name> [--json]
                          Bring down, disable, and delete AmneziaWG interface config
@@ -1700,10 +1700,46 @@ parse_awg_h_range() {
     [ "$PARSED_H_MIN" -le "$PARSED_H_MAX" ]
 }
 
+parse_awg_uint_range() {
+    local val="$1"
+    local min_allowed="$2"
+    local max_allowed="$3"
+    if [[ "$val" =~ ^([0-9]+)-([0-9]+)$ ]]; then
+        PARSED_RANGE_MIN="${BASH_REMATCH[1]}"
+        PARSED_RANGE_MAX="${BASH_REMATCH[2]}"
+    elif [[ "$val" =~ ^[0-9]+$ ]]; then
+        PARSED_RANGE_MIN="$val"
+        PARSED_RANGE_MAX="$val"
+    else
+        return 1
+    fi
+    [ "$PARSED_RANGE_MIN" -ge "$min_allowed" ] && \
+    [ "$PARSED_RANGE_MAX" -le "$max_allowed" ] && \
+    [ "$PARSED_RANGE_MIN" -le "$PARSED_RANGE_MAX" ]
+}
+
+normalize_awg_bool() {
+    local raw="${1,,}"
+    case "$raw" in
+        true|on|1)
+            printf 'on'
+            return 0
+            ;;
+        false|off|0)
+            printf 'off'
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
 cmd_awg_ingress_sync() {
     local iface="" ipv4="" ipv6="" listen_port=""
     local jc="" jmin="" jmax="" s1="" s2="" s3="" s4="" h1="" h2="" h3="" h4=""
-    local hpk="" i1="" i2="" i3="" i4="" i5=""
+    local hpk="" random_trailers="" disable_cookies="" content_padding_addition=""
+    local i1="" i2="" i3="" i4="" i5=""
     local peers_b64="" use_stdin=0 json_mode=0
 
     while [ "$#" -gt 0 ]; do
@@ -1724,6 +1760,9 @@ cmd_awg_ingress_sync() {
             --h3) [ "$#" -ge 2 ] || json_fail "$json_mode" "--h3 requires a value"; h3="$2"; shift 2 ;;
             --h4) [ "$#" -ge 2 ] || json_fail "$json_mode" "--h4 requires a value"; h4="$2"; shift 2 ;;
             --header-protection-key) [ "$#" -ge 2 ] || json_fail "$json_mode" "--header-protection-key requires a value"; hpk="$2"; shift 2 ;;
+            --random-trailers) [ "$#" -ge 2 ] || json_fail "$json_mode" "--random-trailers requires a value"; random_trailers="$2"; shift 2 ;;
+            --disable-cookies) [ "$#" -ge 2 ] || json_fail "$json_mode" "--disable-cookies requires a value"; disable_cookies="$2"; shift 2 ;;
+            --content-padding-addition) [ "$#" -ge 2 ] || json_fail "$json_mode" "--content-padding-addition requires a value"; content_padding_addition="$2"; shift 2 ;;
             --i1) [ "$#" -ge 2 ] || json_fail "$json_mode" "--i1 requires a value"; i1="$2"; shift 2 ;;
             --i2) [ "$#" -ge 2 ] || json_fail "$json_mode" "--i2 requires a value"; i2="$2"; shift 2 ;;
             --i3) [ "$#" -ge 2 ] || json_fail "$json_mode" "--i3 requires a value"; i3="$2"; shift 2 ;;
@@ -1745,12 +1784,28 @@ cmd_awg_ingress_sync() {
     is_uint "$listen_port" && [ "$listen_port" -le 65535 ] \
         || json_fail "$json_mode" "invalid --listen-port: '$listen_port'"
 
-    is_uint "$jc" && [ "$jc" -ge 1 ] && [ "$jc" -le 128 ] \
-        || json_fail "$json_mode" "invalid --jc (expected 1-128): '$jc'"
-    is_uint "$jmin" && [ "$jmin" -ge 1 ] && [ "$jmin" -lt 1280 ] \
-        || json_fail "$json_mode" "invalid --jmin (expected 1-1279): '$jmin'"
-    is_uint "$jmax" && [ "$jmax" -gt "$jmin" ] && [ "$jmax" -le 1280 ] \
-        || json_fail "$json_mode" "invalid --jmax (expected ${jmin} < Jmax <= 1280): '$jmax'"
+    if [ -n "$jc" ] || [ -n "$jmin" ] || [ -n "$jmax" ]; then
+        is_uint "$jc" && [ "$jc" -ge 1 ] && [ "$jc" -le 128 ] \
+            || json_fail "$json_mode" "invalid --jc (expected 1-128): '$jc'"
+        is_uint "$jmin" && [ "$jmin" -ge 1 ] && [ "$jmin" -lt 1280 ] \
+            || json_fail "$json_mode" "invalid --jmin (expected 1-1279): '$jmin'"
+        is_uint "$jmax" && [ "$jmax" -gt "$jmin" ] && [ "$jmax" -le 1280 ] \
+            || json_fail "$json_mode" "invalid --jmax (expected ${jmin} < Jmax <= 1280): '$jmax'"
+    fi
+    if [ -n "$random_trailers" ]; then
+        random_trailers="$(normalize_awg_bool "$random_trailers")" \
+            || json_fail "$json_mode" "invalid --random-trailers (expected on|off|true|false|1|0): '$random_trailers'"
+    fi
+    if [ -n "$disable_cookies" ]; then
+        disable_cookies="$(normalize_awg_bool "$disable_cookies")" \
+            || json_fail "$json_mode" "invalid --disable-cookies (expected on|off|true|false|1|0): '$disable_cookies'"
+    fi
+    if [ -n "$content_padding_addition" ]; then
+        PARSED_RANGE_MIN=0
+        PARSED_RANGE_MAX=0
+        parse_awg_uint_range "$content_padding_addition" 0 1280 \
+            || json_fail "$json_mode" "invalid --content-padding-addition (expected 0-1280 or min-max): '$content_padding_addition'"
+    fi
     is_uint "$s1" && [ "$s1" -le 1132 ] \
         || json_fail "$json_mode" "invalid --s1 (expected 0-1132): '$s1'"
     is_uint "$s2" && [ "$s2" -le 1188 ] \
@@ -1820,9 +1875,11 @@ cmd_awg_ingress_sync() {
         if [ "$listen_port" -gt 0 ]; then
             echo "ListenPort = ${listen_port}"
         fi
-        echo "Jc = ${jc}"
-        echo "Jmin = ${jmin}"
-        echo "Jmax = ${jmax}"
+        if [ -n "$jc" ]; then
+            echo "Jc = ${jc}"
+            echo "Jmin = ${jmin}"
+            echo "Jmax = ${jmax}"
+        fi
         echo "S1 = ${s1}"
         echo "S2 = ${s2}"
         echo "S3 = ${s3}"
@@ -1832,6 +1889,9 @@ cmd_awg_ingress_sync() {
         echo "H3 = ${h3}"
         echo "H4 = ${h4}"
         [ -n "$hpk" ] && echo "HeaderProtectionKey = ${hpk}"
+        [ "$random_trailers" == "on" ] && echo "RandomTrailers = on"
+        [ "$disable_cookies" == "on" ] && echo "DisableCookies = on"
+        [ -n "$content_padding_addition" ] && echo "ContentPaddingAddition = ${content_padding_addition}"
         [ -n "$i1" ] && echo "I1 = ${i1}"
         [ -n "$i2" ] && echo "I2 = ${i2}"
         [ -n "$i3" ] && echo "I3 = ${i3}"
@@ -2043,7 +2103,7 @@ cmd_awg_status() {
         [ "${#fields[@]}" -ge 4 ] || continue
         local ifname="${fields[0]}"
 
-        if [ "$ifname" != "$current_iface" ] && [ "${#fields[@]}" -le 6 ]; then
+        if [ "$ifname" != "$current_iface" ]; then
             if [ -n "$current_iface" ]; then
                 out+=']}'
             fi

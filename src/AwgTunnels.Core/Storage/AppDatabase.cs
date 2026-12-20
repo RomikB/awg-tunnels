@@ -132,6 +132,7 @@ public sealed class AppDatabase
                 remote_endpoint TEXT NULL,
                 keepalive_seconds INTEGER NULL,
                 extra_allowed_ips TEXT NULL,
+                awg_client_overrides_json TEXT NULL,
                 is_enabled INTEGER NOT NULL DEFAULT 1,
                 comment TEXT NULL,
                 created_utc TEXT NOT NULL,
@@ -192,6 +193,7 @@ public sealed class AppDatabase
         await EnsureColumnExistsAsync(conn, "servers", "has_awg_quick", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "servers", "has_nft", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "is_transit", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnExistsAsync(conn, "ingress_clients", "awg_client_overrides_json", "TEXT NULL", ct);
     }
 
     private static async Task EnsureColumnExistsAsync(

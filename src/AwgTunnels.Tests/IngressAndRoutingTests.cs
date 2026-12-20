@@ -370,6 +370,116 @@ public sealed class IngressAndRoutingTests : IDisposable
         Assert.Contains(fake.RouteSyncCalls, c => c.Slug == "s2" && c.Manifest.Contains("EXIT"));
     }
 
+    [Fact]
+    public void BuildAwgIngressSyncArgs_OmitsClientOnlyJunkAndIncludesAwg31Flags()
+    {
+        var req = new WgIngressSyncRequest
+        {
+            InterfaceName = "awg-in-1",
+            GatewayIpv4Cidr = "10.210.1.1/24",
+            GatewayIpv6Cidr = "fd42::8001::1/64",
+            ListenPort = 51855,
+            AwgParams = new AwgObfuscationParams
+            {
+                Version = AwgVersion.V3_1,
+                Jc = 4,
+                Jmin = 40,
+                Jmax = 180,
+                S1 = 20,
+                S2 = 30,
+                S3 = 18,
+                S4 = 14,
+                H1 = "1",
+                H2 = "2",
+                H3 = "3",
+                H4 = "4",
+                HeaderProtectionKey = AwgObfuscationParams.GenerateHeaderProtectionKey(),
+                RandomTrailers = true,
+                DisableCookies = true,
+                ContentPaddingAddition = "10-100",
+                I1 = AwgObfuscationParams.PresetQuicI1
+            }
+        };
+
+        var args = SshMasterClient.BuildAwgIngressSyncArgs(req);
+
+        Assert.DoesNotContain("--jc", args);
+        Assert.DoesNotContain("--jmin", args);
+        Assert.DoesNotContain("--jmax", args);
+        Assert.DoesNotContain("--i1", args);
+        Assert.Contains("--random-trailers on", args);
+        Assert.Contains("--disable-cookies on", args);
+        Assert.Contains("--content-padding-addition '10-100'", args);
+        Assert.Contains("--header-protection-key", args);
+    }
+
+    [Fact]
+    public async Task Awg31OptionsAndClientOverrides_ValidateAndPersistInSqlite()
+    {
+        var badV20 = new AwgObfuscationParams
+        {
+            Version = AwgVersion.V2_0,
+            Jc = 0,
+            S1 = 20,
+            S2 = 30,
+            S3 = 18,
+            S4 = 14,
+            H1 = "1000-2000",
+            H2 = "3000-4000",
+            H3 = "5000-6000",
+            H4 = "7000-8000",
+            RandomTrailers = true,
+            DisableCookies = true,
+            ContentPaddingAddition = "10-50"
+        };
+        Assert.Contains(badV20.Validate(), e => e.Contains("RandomTrailers"));
+
+        var badPadding = AwgObfuscationParams.GenerateRandom(AwgVersion.V3_1);
+        badPadding.ContentPaddingAddition = "200-100";
+        Assert.Contains(badPadding.Validate(), e => e.Contains("ContentPaddingAddition"));
+
+        badPadding.ContentPaddingAddition = "2000";
+        Assert.Contains(badPadding.Validate(), e => e.Contains("ContentPaddingAddition"));
+
+        var badOverride = new AwgClientOverrides { Jc = 3, Jmin = 200, Jmax = 100 };
+        Assert.Contains(badOverride.Validate(AwgVersion.V3_1), e => e.Contains("Jmax"));
+
+        var settings = await _settingsRepo.GetAsync();
+        settings.AwgDefaultRandomTrailers = true;
+        settings.AwgDefaultDisableCookies = true;
+        settings.AwgDefaultContentPaddingAddition = "16-64";
+        await _settingsRepo.SaveAsync(settings);
+
+        var loadedSettings = await _settingsRepo.GetAsync();
+        Assert.True(loadedSettings.AwgDefaultRandomTrailers);
+        Assert.True(loadedSettings.AwgDefaultDisableCookies);
+        Assert.Equal("16-64", loadedSettings.AwgDefaultContentPaddingAddition);
+
+        var generated = AwgObfuscationParams.GenerateRandom(AwgVersion.V3_1, loadedSettings);
+        Assert.True(generated.RandomTrailers);
+        Assert.True(generated.DisableCookies);
+        Assert.Equal("16-64", generated.ContentPaddingAddition);
+        Assert.Empty(generated.Validate());
+
+        var s1 = new Server { Slug = "s1", Name = "S1", Ipv4Address = "1.1.1.1" };
+        await _serverRepo.UpsertAsync(s1);
+        var node = IngressOrchestrator.BuildNodeDraft(s1, TunnelProtocol.AmneziaWg, TransportAddressFamily.Ipv4, loadedSettings, [], []);
+        await _ingressRepo.UpsertNodeAsync(node);
+
+        var ovJson = new AwgClientOverrides { Jc = 0, I1 = AwgObfuscationParams.PresetDnsI1, ContentPaddingAddition = "32-96" }.ToJson();
+        var client = IngressOrchestrator.BuildClientDraft(node, "custom-dev", []);
+        client.AwgClientOverridesJson = ovJson;
+        await _ingressRepo.UpsertClientAsync(client);
+
+        var reloaded = await _ingressRepo.GetClientByIdAsync(client.Id);
+        Assert.NotNull(reloaded);
+        var parsedOv = AwgClientOverrides.TryParse(reloaded!.AwgClientOverridesJson);
+        Assert.NotNull(parsedOv);
+        Assert.Equal(0, parsedOv!.Jc);
+        Assert.Equal(AwgObfuscationParams.PresetDnsI1, parsedOv.I1);
+        Assert.Equal("32-96", parsedOv.ContentPaddingAddition);
+    }
+
     private sealed class FakeRoutingSshClient : ISshMasterClient
     {
         public event Action<CommandLogEntry>? CommandLogged { add { } remove { } }

@@ -53,6 +53,9 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     [ObservableProperty] private string _awgH3 = "3";
     [ObservableProperty] private string _awgH4 = "4";
     [ObservableProperty] private string _awgHeaderProtectionKey = string.Empty;
+    [ObservableProperty] private bool _awgRandomTrailers;
+    [ObservableProperty] private bool _awgDisableCookies;
+    [ObservableProperty] private string _awgContentPaddingAddition = string.Empty;
     [ObservableProperty] private string _awgI1 = string.Empty;
 
     public bool IsAmneziaWg => ProtocolIndex == 1;
@@ -282,6 +285,9 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             AwgH3 = p.H3;
             AwgH4 = p.H4;
             AwgHeaderProtectionKey = p.HeaderProtectionKey ?? string.Empty;
+            AwgRandomTrailers = p.Version == AwgVersion.V3_1 && p.RandomTrailers;
+            AwgDisableCookies = p.Version == AwgVersion.V3_1 && p.DisableCookies;
+            AwgContentPaddingAddition = p.Version == AwgVersion.V3_1 ? (p.ContentPaddingAddition ?? string.Empty) : string.Empty;
             AwgI1 = p.I1 ?? string.Empty;
         }
         finally
@@ -355,6 +361,11 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
                 H4 = AwgH4.Trim(),
                 HeaderProtectionKey = CurrentAwgVersion == AwgVersion.V3_1
                     ? (string.IsNullOrWhiteSpace(AwgHeaderProtectionKey) ? null : AwgHeaderProtectionKey.Trim())
+                    : null,
+                RandomTrailers = CurrentAwgVersion == AwgVersion.V3_1 && AwgRandomTrailers,
+                DisableCookies = CurrentAwgVersion == AwgVersion.V3_1 && AwgDisableCookies,
+                ContentPaddingAddition = CurrentAwgVersion == AwgVersion.V3_1 && !string.IsNullOrWhiteSpace(AwgContentPaddingAddition)
+                    ? AwgContentPaddingAddition.Trim()
                     : null,
                 I1 = string.IsNullOrWhiteSpace(AwgI1) ? null : AwgI1.Trim()
             };

@@ -4,10 +4,10 @@
         x:Class="AwgTunnels.UI.Views.IngressClientEditorWindow"
         x:DataType="vm:IngressClientEditorViewModel"
         Title="{Binding WindowTitle}"
-        Width="540"
-        Height="430"
-        MinWidth="460"
-        MinHeight="380"
+        Width="560"
+        Height="560"
+        MinWidth="480"
+        MinHeight="440"
         WindowStartupLocation="CenterOwner"
         CanResize="True">
   <DockPanel Margin="16">
@@ -25,32 +25,74 @@
     </StackPanel>
 
     <!-- Form -->
-    <StackPanel Spacing="12">
-      <TextBlock Text="{Binding NodeHeader}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas,Menlo,monospace" />
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Spacing="12" Margin="0,0,6,0">
+        <TextBlock Text="{Binding NodeHeader}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas,Menlo,monospace" />
 
-      <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
-        <TextBlock Grid.Row="0" Grid.Column="0" Text="Имя устройства *" VerticalAlignment="Center" Margin="0,0,10,8" />
-        <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name}" Watermark="Например: phone, laptop, tablet" Margin="0,0,0,8" />
+        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="Имя устройства *" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name}" Watermark="Например: phone, laptop, tablet" Margin="0,0,0,8" />
 
-        <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 /32" VerticalAlignment="Center" Margin="0,0,10,8" />
-        <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv4Address}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 /32" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv4Address}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
 
-        <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 /128" VerticalAlignment="Center" Margin="0,0,10,8" />
-        <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6Address}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 /128" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6Address}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
 
-        <TextBlock Grid.Row="3" Grid.Column="0" Text="PublicKey" VerticalAlignment="Center" Margin="0,0,10,8" />
-        <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-          <TextBox Grid.Column="0" Text="{Binding PublicKey}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,8,0" />
-          <Button Grid.Column="1" Content="Перегенерировать" Command="{Binding RegenerateKeysCommand}"
-                  ToolTip.Tip="Создать новую пару X25519 ключей (старый конфиг устройства перестанет работать)" />
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="PublicKey" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+            <TextBox Grid.Column="0" Text="{Binding PublicKey}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,8,0" />
+            <Button Grid.Column="1" Content="Перегенерировать" Command="{Binding RegenerateKeysCommand}"
+                    ToolTip.Tip="Создать новую пару X25519 ключей (старый конфиг устройства перестанет работать)" />
+          </Grid>
+
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="5" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <CheckBox Grid.Row="5" Grid.Column="1" Content="Устройство включено (добавлено на сервер)" IsChecked="{Binding IsEnabled}" />
         </Grid>
 
-        <TextBlock Grid.Row="4" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
-        <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+        <Border Classes="card" IsVisible="{Binding IsAmneziaWg}" Background="{DynamicResource SurfaceBannerBrush}">
+          <StackPanel Spacing="8">
+            <Grid ColumnDefinitions="*,Auto">
+              <CheckBox Grid.Column="0" Content="Переопределить клиентские параметры AWG для этого устройства"
+                        IsChecked="{Binding UseCustomAwgParams}" FontSize="12" />
+              <Button Grid.Column="1" Content="Сбросить к узлу" FontSize="11" Padding="8,2"
+                      Command="{Binding ResetAwgOverridesToNodeCommand}"
+                      IsEnabled="{Binding UseCustomAwgParams}" />
+            </Grid>
 
-        <TextBlock Grid.Row="5" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
-        <CheckBox Grid.Row="5" Grid.Column="1" Content="Устройство включено (добавлено на сервер)" IsChecked="{Binding IsEnabled}" />
-      </Grid>
-    </StackPanel>
+            <StackPanel Spacing="8" IsEnabled="{Binding UseCustomAwgParams}">
+              <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*" RowDefinitions="Auto">
+                <TextBlock Grid.Column="0" Text="Jc:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <NumericUpDown Grid.Column="1" Value="{Binding AwgJc}" Minimum="0" Maximum="128" FormatString="0" ShowButtonSpinner="False" Margin="0,0,10,0" />
+                <TextBlock Grid.Column="2" Text="Jmin:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <NumericUpDown Grid.Column="3" Value="{Binding AwgJmin}" Minimum="1" Maximum="1279" FormatString="0" ShowButtonSpinner="False" Margin="0,0,10,0" />
+                <TextBlock Grid.Column="4" Text="Jmax:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <NumericUpDown Grid.Column="5" Value="{Binding AwgJmax}" Minimum="2" Maximum="1280" FormatString="0" ShowButtonSpinner="False" />
+              </Grid>
+
+              <StackPanel Spacing="4">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                  <TextBlock Grid.Column="0" Text="I1 (CPS-пакет для этого устройства):" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" Content="QUIC" FontSize="10" Padding="6,2" Margin="0,0,4,0" Command="{Binding SetI1PresetCommand}" CommandParameter="QUIC" />
+                  <Button Grid.Column="2" Content="DNS" FontSize="10" Padding="6,2" Margin="0,0,4,0" Command="{Binding SetI1PresetCommand}" CommandParameter="DNS" />
+                  <Button Grid.Column="3" Content="✕" FontSize="10" Padding="6,2" Command="{Binding SetI1PresetCommand}" CommandParameter="Clear" />
+                </Grid>
+                <TextBox Text="{Binding AwgI1}" Watermark="Пусто (не добавлять I1) или шаблон CPS" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+              </StackPanel>
+
+              <Grid ColumnDefinitions="175,*" IsVisible="{Binding IsAwg31}">
+                <TextBlock Grid.Column="0" Text="ContentPaddingAddition:" FontSize="11" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Grid.Column="1" Text="{Binding AwgContentPaddingAddition}" Watermark="Напр. 10-100 или пусто" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
+              </Grid>
+
+              <TextBlock Text="Jc = 0 убирает Jc/Jmin/Jmax из .conf и QR-кода устройства." FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" />
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
   </DockPanel>
 </Window>

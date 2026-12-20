@@ -11,6 +11,7 @@ PUBKEY=""
 PUBKEY_FILE=""
 GENERATE_KEY=0
 LOCAL_MASTER=""
+INSTALL_TOOLS_MODE=""
 
 TMP_DIR=""
 cleanup() {
@@ -48,6 +49,10 @@ Options:
   --ref <branch-or-tag>   Git branch or tag to download awg-master.sh from (default: main)
   --repo <owner/repo>     GitHub repository (default: RomikB/awg-tunnels)
   --local-master <path>   Install awg-master from a local file instead of downloading
+  --install-tools         Install all utilities (wireguard-tools, nftables, iperf3, AmneziaWG)
+  --install-base-tools    Install base utilities only (wireguard-tools, nftables, iperf3)
+  --install-awg           Install AmneziaWG only (amneziawg + amneziawg-tools via ppa:amnezia/ppa)
+  --skip-tools            Skip optional utilities installation prompt
   -h, --help              Show this help message
 EOF
 }
@@ -92,6 +97,26 @@ parse_args() {
                 [ "$#" -ge 2 ] || die "--local-master requires a value"
                 LOCAL_MASTER="$2"
                 shift 2
+                ;;
+            --install-tools)
+                [ -z "$INSTALL_TOOLS_MODE" ] || die "Specify at most one of --install-tools, --install-base-tools, --install-awg, or --skip-tools."
+                INSTALL_TOOLS_MODE="all"
+                shift
+                ;;
+            --install-base-tools)
+                [ -z "$INSTALL_TOOLS_MODE" ] || die "Specify at most one of --install-tools, --install-base-tools, --install-awg, or --skip-tools."
+                INSTALL_TOOLS_MODE="base"
+                shift
+                ;;
+            --install-awg)
+                [ -z "$INSTALL_TOOLS_MODE" ] || die "Specify at most one of --install-tools, --install-base-tools, --install-awg, or --skip-tools."
+                INSTALL_TOOLS_MODE="awg"
+                shift
+                ;;
+            --skip-tools)
+                [ -z "$INSTALL_TOOLS_MODE" ] || die "Specify at most one of --install-tools, --install-base-tools, --install-awg, or --skip-tools."
+                INSTALL_TOOLS_MODE="skip"
+                shift
                 ;;
             -h|--help)
                 usage
@@ -319,6 +344,108 @@ self_check() {
     log "Self-check passed: ${check_output}"
 }
 
+tool_status_label() {
+    local cmd="$1"
+    if command -v "$cmd" >/dev/null 2>&1; then
+        printf 'installed'
+    else
+        printf 'missing'
+    fi
+}
+
+install_base_tools() {
+    log "Installing base utilities (wireguard-tools, nftables, iperf3)..."
+    DEBIAN_FRONTEND=noninteractive apt-get update
+    if command -v debconf-set-selections >/dev/null 2>&1; then
+        echo "iperf3 iperf3/start_daemon boolean false" | debconf-set-selections || true
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools nftables iperf3
+    log "Base utilities installed."
+}
+
+install_awg_tools() {
+    local apt_already_updated="${1:-0}"
+    log "Installing AmneziaWG (ppa:amnezia/ppa: amneziawg, amneziawg-tools)..."
+    if [ "$apt_already_updated" -ne 1 ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get update
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common "linux-headers-$(uname -r)"
+    DEBIAN_FRONTEND=noninteractive add-apt-repository -y ppa:amnezia/ppa
+    DEBIAN_FRONTEND=noninteractive apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y amneziawg amneziawg-tools
+
+    if command -v awg >/dev/null 2>&1; then
+        local awg_ver
+        awg_ver="$(awg --version 2>&1 | head -n 1 || true)"
+        [ -n "$awg_ver" ] && log "awg version: ${awg_ver}"
+    fi
+    if command -v modinfo >/dev/null 2>&1 && modinfo amneziawg >/dev/null 2>&1; then
+        log "AmneziaWG kernel module is available (modinfo amneziawg OK)."
+    else
+        warn "AmneziaWG kernel module was not found by modinfo. If the kernel was recently updated, reboot and verify 'modinfo amneziawg'."
+    fi
+}
+
+maybe_install_tools() {
+    if [ "$INSTALL_TOOLS_MODE" = "skip" ]; then
+        log "Skipping optional utilities installation (--skip-tools)."
+        return 0
+    fi
+
+    if [ -z "$INSTALL_TOOLS_MODE" ]; then
+        if [ ! -r /dev/tty ]; then
+            log "Skipping optional utilities installation (non-interactive shell; pass --install-tools, --install-base-tools, or --install-awg to install)."
+            return 0
+        fi
+
+        local st_wg st_nft st_iperf st_awg
+        st_wg="$(tool_status_label wg-quick)"
+        st_nft="$(tool_status_label nft)"
+        st_iperf="$(tool_status_label iperf3)"
+        st_awg="$(tool_status_label awg-quick)"
+
+        printf '\nOptional utilities installation (Ubuntu 24.04 / 26.04):\n' >/dev/tty
+        printf '  Status: wg=%s, nft=%s, iperf3=%s, awg=%s\n' "$st_wg" "$st_nft" "$st_iperf" "$st_awg" >/dev/tty
+        printf '  1) Install ALL: WireGuard, nftables, iperf3 + AmneziaWG (kernel module & tools)\n' >/dev/tty
+        printf '  2) Install BASE only: WireGuard, nftables, iperf3\n' >/dev/tty
+        printf '  3) Install AmneziaWG only (ppa:amnezia/ppa: amneziawg + amneziawg-tools)\n' >/dev/tty
+        printf '  4) Skip (default)\n' >/dev/tty
+        printf 'Choose [1-4, default 4]: ' >/dev/tty
+
+        local choice=""
+        IFS= read -r choice </dev/tty || choice=""
+        case "$choice" in
+            1) INSTALL_TOOLS_MODE="all" ;;
+            2) INSTALL_TOOLS_MODE="base" ;;
+            3) INSTALL_TOOLS_MODE="awg" ;;
+            ""|4) INSTALL_TOOLS_MODE="skip" ;;
+            *)
+                warn "Invalid choice '${choice}'; skipping optional utilities installation."
+                return 0
+                ;;
+        esac
+    fi
+
+    if [ "$INSTALL_TOOLS_MODE" = "skip" ]; then
+        log "Skipping optional utilities installation."
+        return 0
+    fi
+
+    require_cmd apt-get
+    case "$INSTALL_TOOLS_MODE" in
+        base)
+            install_base_tools
+            ;;
+        awg)
+            install_awg_tools 0
+            ;;
+        all)
+            install_base_tools
+            install_awg_tools 1
+            ;;
+    esac
+}
+
 print_summary() {
     local host_ip
     host_ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
@@ -345,6 +472,7 @@ main() {
     install_master_script
     configure_sudoers
     self_check
+    maybe_install_tools
     print_summary
 }
 
