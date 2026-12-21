@@ -13,6 +13,7 @@ public sealed class SettingsRepository(AppDatabase db)
     private const string KeyIpv4Pool = "ipv4_pool_cidr";
     private const string KeyIngressIpv4Pool = "ingress_ipv4_pool_cidr";
     private const string KeyIpv6Pool = "ipv6_pool_prefix";
+    private const string KeyIngressIpv6Pool = "ingress_ipv6_pool_prefix";
     private const string KeyDefaultClientDnsV4 = "default_client_dns_v4";
     private const string KeyDefaultClientDnsV6 = "default_client_dns_v6";
     private const string KeyPortStart = "port_range_start";
@@ -84,6 +85,11 @@ public sealed class SettingsRepository(AppDatabase db)
 
         if (dict.TryGetValue(KeyIpv6Pool, out var v6) && !string.IsNullOrWhiteSpace(v6))
             settings.Ipv6PoolPrefix = v6;
+        else
+            needsPersist = true;
+
+        if (dict.TryGetValue(KeyIngressIpv6Pool, out var ingV6) && !string.IsNullOrWhiteSpace(ingV6))
+            settings.IngressIpv6PoolPrefix = ingV6;
         else
             needsPersist = true;
 
@@ -159,6 +165,7 @@ public sealed class SettingsRepository(AppDatabase db)
             (KeyIpv4Pool, settings.Ipv4PoolCidr.Trim()),
             (KeyIngressIpv4Pool, settings.IngressIpv4PoolCidr.Trim()),
             (KeyIpv6Pool, settings.Ipv6PoolPrefix.Trim()),
+            (KeyIngressIpv6Pool, settings.IngressIpv6PoolPrefix.Trim()),
             (KeyDefaultClientDnsV4, settings.DefaultClientDnsV4.Trim()),
             (KeyDefaultClientDnsV6, settings.DefaultClientDnsV6.Trim()),
             (KeyPortStart, settings.PortRangeStart.ToString()),

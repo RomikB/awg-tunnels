@@ -480,6 +480,106 @@ public sealed class IngressAndRoutingTests : IDisposable
         Assert.Equal("32-96", parsedOv.ContentPaddingAddition);
     }
 
+    [Fact]
+    public async Task SyncNodeAndRecalculateAsync_UpdatesClientsAndMarksRoutesPendingOnSubnetChange()
+    {
+        var s1 = new Server { Slug = "s1", Name = "S1", Ipv4Address = "1.1.1.1", HasWg = true, HasWgQuick = true };
+        await _serverRepo.UpsertAsync(s1);
+
+        var settings = await _settingsRepo.GetAsync();
+        settings.Ipv6PoolPrefix = "fd42:aaaa:bbbb:0100::/56";
+        settings.IngressIpv6PoolPrefix = "fd42:aaaa:bbbb:0200::/56";
+        await _settingsRepo.SaveAsync(settings);
+
+        var loadedSettings = await _settingsRepo.GetAsync();
+        Assert.Equal("fd42:aaaa:bbbb:0100::/56", loadedSettings.Ipv6PoolPrefix);
+        Assert.Equal("fd42:aaaa:bbbb:0200::/56", loadedSettings.IngressIpv6PoolPrefix);
+
+        var fake = new FakeRoutingSshClient();
+        var ingOrch = new IngressOrchestrator(fake, _serverRepo, _ingressRepo, _routeRepo);
+
+        var node = IngressOrchestrator.BuildNodeDraft(s1, TunnelProtocol.WireGuard, TransportAddressFamily.Ipv4, loadedSettings, [], []);
+        await ingOrch.SyncNodeAndRecalculateAsync(node, s1, loadedSettings);
+
+        var client = IngressOrchestrator.BuildClientDraft(node, "phone", []);
+        client.Ipv6Address = "fd42:aaaa:bbbb:201::beef/128";
+        await ingOrch.SaveClientAndSyncAsync(node, client, s1, loadedSettings);
+
+        var chain = new RouteChain
+        {
+            IngressNodeId = node.Id,
+            Name = "Direct",
+            IsEnabled = true,
+            LastAppliedUtc = DateTimeOffset.UtcNow
+        };
+        await _routeRepo.UpsertAsync(chain);
+
+        // Change node subnet (both IPv4 and IPv6)
+        var edited = node.Clone();
+        edited.Ipv4Subnet = "10.210.20.0/24";
+        edited.Ipv4Gateway = "10.210.20.1/24";
+        edited.Ipv6Subnet = "fd42:cccc:dddd:ee05::/64";
+        edited.Ipv6Gateway = "fd42:cccc:dddd:ee05::1/64";
+
+        var outcome = await ingOrch.SyncNodeAndRecalculateAsync(edited, s1, loadedSettings, recalculateClientsOnSubnetChange: true);
+
+        Assert.True(outcome.SubnetChanged);
+        Assert.Single(outcome.UpdatedClients);
+        Assert.Equal(1, outcome.RoutesMarkedPending);
+
+        // Server received the recalculated peer addresses immediately in the same sync call
+        var pushed = fake.IngressSyncCalls[^1];
+        Assert.Equal("10.210.20.1/24", pushed.GatewayIpv4Cidr);
+        Assert.Equal("fd42:cccc:dddd:ee05::1/64", pushed.GatewayIpv6Cidr);
+        Assert.Single(pushed.Peers);
+        Assert.Equal("10.210.20.2/32", pushed.Peers[0].Ipv4Allowed);
+        Assert.Equal("fd42:cccc:dddd:ee05::beef/128", pushed.Peers[0].Ipv6Allowed);
+
+        // DB persisted updated client & marked route chain pending
+        var reloadedClient = await _ingressRepo.GetClientByIdAsync(client.Id);
+        Assert.Equal("10.210.20.2/32", reloadedClient!.Ipv4Address);
+        Assert.Equal("fd42:cccc:dddd:ee05::beef/128", reloadedClient.Ipv6Address);
+
+        var reloadedChain = await _routeRepo.GetByIdAsync(chain.Id);
+        Assert.Null(reloadedChain!.LastAppliedUtc);
+    }
+
+    [Fact]
+    public async Task IngressPresharedKey_GeneratedWhenEnabledPersistedExportedAndSentInPayload()
+    {
+        var s1 = new Server { Slug = "s1", Name = "S1", Ipv4Address = "1.1.1.1", HasWg = true, HasWgQuick = true };
+        await _serverRepo.UpsertAsync(s1);
+
+        var settings = await _settingsRepo.GetAsync();
+        var fake = new FakeRoutingSshClient();
+        var ingOrch = new IngressOrchestrator(fake, _serverRepo, _ingressRepo, _routeRepo);
+
+        var node = IngressOrchestrator.BuildNodeDraft(s1, TunnelProtocol.WireGuard, TransportAddressFamily.Ipv4, settings, [], []);
+        node.UsePresharedKeys = true;
+        await ingOrch.SyncNodeAndRecalculateAsync(node, s1, settings);
+
+        var reloadedNode = await _ingressRepo.GetNodeByIdAsync(node.Id);
+        Assert.True(reloadedNode!.UsePresharedKeys);
+
+        var client = IngressOrchestrator.BuildClientDraft(reloadedNode, "secure-phone", []);
+        Assert.True(WgKeyGenerator.IsValidKey32(client.PresharedKey));
+
+        await ingOrch.SaveClientAndSyncAsync(reloadedNode, client, s1, settings);
+        Assert.Equal(client.PresharedKey, fake.IngressSyncCalls[^1].Peers[0].PresharedKey);
+
+        var payload = SshMasterClient.BuildIngressPeersPayload(fake.IngressSyncCalls[^1].Peers);
+        Assert.Contains($" psk={client.PresharedKey}", payload);
+
+        // Export without secrets strips PSK; re-import preserves local PSK
+        var transfer = new WorkspaceTransferService(_serverRepo, _settingsRepo, _tunnelRepo, _ingressRepo, _routeRepo);
+        var jsonNoSecrets = await transfer.ExportToJsonAsync(includeSecrets: false);
+        Assert.DoesNotContain(client.PresharedKey!, jsonNoSecrets);
+
+        await transfer.ImportFromJsonAsync(jsonNoSecrets);
+        var reloadedClient = await _ingressRepo.GetClientByIdAsync(client.Id);
+        Assert.Equal(client.PresharedKey, reloadedClient!.PresharedKey);
+    }
+
     private sealed class FakeRoutingSshClient : ISshMasterClient
     {
         public event Action<CommandLogEntry>? CommandLogged { add { } remove { } }

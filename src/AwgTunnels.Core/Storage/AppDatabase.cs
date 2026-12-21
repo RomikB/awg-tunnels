@@ -114,6 +114,7 @@ public sealed class AppDatabase
                 dns_v4 TEXT NOT NULL DEFAULT '1.1.1.1',
                 dns_v6 TEXT NOT NULL DEFAULT '2606:4700:4700::1111',
                 mtu INTEGER NULL,
+                use_preshared_keys INTEGER NOT NULL DEFAULT 0,
                 is_enabled INTEGER NOT NULL DEFAULT 1,
                 comment TEXT NULL,
                 created_utc TEXT NOT NULL,
@@ -126,6 +127,7 @@ public sealed class AppDatabase
                 name TEXT NOT NULL,
                 private_key TEXT NOT NULL,
                 public_key TEXT NOT NULL,
+                preshared_key TEXT NULL,
                 host_index INTEGER NOT NULL,
                 ipv4_address TEXT NOT NULL,
                 ipv6_address TEXT NOT NULL,
@@ -193,6 +195,8 @@ public sealed class AppDatabase
         await EnsureColumnExistsAsync(conn, "servers", "has_awg_quick", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "servers", "has_nft", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "is_transit", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnExistsAsync(conn, "ingress_nodes", "use_preshared_keys", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnExistsAsync(conn, "ingress_clients", "preshared_key", "TEXT NULL", ct);
         await EnsureColumnExistsAsync(conn, "ingress_clients", "awg_client_overrides_json", "TEXT NULL", ct);
     }
 

@@ -31,10 +31,13 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     [ObservableProperty] private string _dnsV4 = "1.1.1.1";
     [ObservableProperty] private string _dnsV6 = "2606:4700:4700::1111";
     [ObservableProperty] private string _mtuText = string.Empty;
+    [ObservableProperty] private bool _usePresharedKeys;
     [ObservableProperty] private bool _isEnabled = true;
     [ObservableProperty] private string _comment = string.Empty;
-    [ObservableProperty] private string _ipv4SubnetPreview = "—";
-    [ObservableProperty] private string _ipv6SubnetPreview = "—";
+    [ObservableProperty] private string _ipv4Subnet = string.Empty;
+    [ObservableProperty] private string _ipv4Gateway = string.Empty;
+    [ObservableProperty] private string _ipv6Subnet = string.Empty;
+    [ObservableProperty] private string _ipv6Gateway = string.Empty;
     [ObservableProperty] private string _endpointPreview = "—";
     [ObservableProperty] private string _validationMessage = string.Empty;
     [ObservableProperty] private bool _isSaving;
@@ -91,10 +94,13 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             DnsV4 = editingNode.DnsV4;
             DnsV6 = editingNode.DnsV6;
             MtuText = editingNode.Mtu?.ToString() ?? string.Empty;
+            UsePresharedKeys = editingNode.UsePresharedKeys;
             IsEnabled = editingNode.IsEnabled;
             Comment = editingNode.Comment ?? string.Empty;
-            Ipv4SubnetPreview = $"{editingNode.Ipv4Subnet} (шлюз {editingNode.Ipv4Gateway})";
-            Ipv6SubnetPreview = $"{editingNode.Ipv6Subnet} (шлюз {editingNode.Ipv6Gateway})";
+            Ipv4Subnet = editingNode.Ipv4Subnet;
+            Ipv4Gateway = editingNode.Ipv4Gateway;
+            Ipv6Subnet = editingNode.Ipv6Subnet;
+            Ipv6Gateway = editingNode.Ipv6Gateway;
 
             var existingAwg = AwgObfuscationParams.TryParse(editingNode.AwgParamsJson);
             _suppressAwgRegen = true;
@@ -197,8 +203,10 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
 
             InterfaceName = _draft.InterfaceName;
             ListenPort = _draft.ListenPort;
-            Ipv4SubnetPreview = $"{_draft.Ipv4Subnet} (шлюз {_draft.Ipv4Gateway})";
-            Ipv6SubnetPreview = $"{_draft.Ipv6Subnet} (шлюз {_draft.Ipv6Gateway})";
+            Ipv4Subnet = _draft.Ipv4Subnet;
+            Ipv4Gateway = _draft.Ipv4Gateway;
+            Ipv6Subnet = _draft.Ipv6Subnet;
+            Ipv6Gateway = _draft.Ipv6Gateway;
             UpdateEndpointPreview();
         }
         catch (Exception ex)
@@ -342,6 +350,29 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             return;
         }
 
+        var otherNodes = _existingNodes.Where(n => n.Id != _draft.Id);
+        var otherV4Subnets = otherNodes.Select(n => n.Ipv4Subnet)
+            .Concat(_existingTunnels.Select(t => t.Ipv4Subnet));
+        var otherV6Subnets = otherNodes.Select(n => n.Ipv6Subnet)
+            .Concat(_existingTunnels.Select(t => t.Ipv6Subnet));
+
+        var addrErrors = IngressAllocator.ValidateAndNormalizeNodeAddresses(
+            Ipv4Subnet,
+            Ipv4Gateway,
+            Ipv6Subnet,
+            Ipv6Gateway,
+            otherV4Subnets,
+            otherV6Subnets,
+            out var normV4Subnet,
+            out var normV4Gateway,
+            out var normV6Subnet,
+            out var normV6Gateway);
+        if (addrErrors.Count > 0)
+        {
+            ValidationMessage = string.Join(" ", addrErrors);
+            return;
+        }
+
         string? awgParamsJson = null;
         if (CurrentProtocol == TunnelProtocol.AmneziaWg)
         {
@@ -383,16 +414,26 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
         _draft.AwgParamsJson = awgParamsJson;
         _draft.EndpointFamily = CurrentEndpointFamily;
         _draft.ListenPort = ListenPort;
+        _draft.Ipv4Subnet = normV4Subnet;
+        _draft.Ipv4Gateway = normV4Gateway;
+        _draft.Ipv6Subnet = normV6Subnet;
+        _draft.Ipv6Gateway = normV6Gateway;
         _draft.DnsV4 = DnsV4.Trim();
         _draft.DnsV6 = DnsV6.Trim();
         _draft.Mtu = mtu;
+        _draft.UsePresharedKeys = UsePresharedKeys;
         _draft.IsEnabled = IsEnabled;
         _draft.Comment = string.IsNullOrWhiteSpace(Comment) ? null : Comment.Trim();
+
+        Ipv4Subnet = normV4Subnet;
+        Ipv4Gateway = normV4Gateway;
+        Ipv6Subnet = normV6Subnet;
+        Ipv6Gateway = normV6Gateway;
 
         IsSaving = true;
         try
         {
-            await _orchestrator.SyncNodeAsync(_draft, SelectedServer, _settings);
+            await _orchestrator.SyncNodeAndRecalculateAsync(_draft, SelectedServer, _settings, recalculateClientsOnSubnetChange: true);
             CloseRequested?.Invoke(_draft);
         }
         catch (Exception ex)

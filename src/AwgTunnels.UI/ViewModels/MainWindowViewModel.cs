@@ -82,6 +82,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private string _ipv4PoolCidr = "10.200.0.0/16";
     [ObservableProperty] private string _ingressIpv4PoolCidr = "10.210.0.0/16";
     [ObservableProperty] private string _ipv6PoolPrefix = string.Empty;
+    [ObservableProperty] private string _ingressIpv6PoolPrefix = string.Empty;
     [ObservableProperty] private string _defaultClientDnsV4 = "1.1.1.1";
     [ObservableProperty] private string _defaultClientDnsV6 = "2606:4700:4700::1111";
     [ObservableProperty] private int _portRangeStart = 51820;
@@ -1213,6 +1214,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Ipv4PoolCidr = Ipv4PoolCidr.Trim(),
         IngressIpv4PoolCidr = IngressIpv4PoolCidr.Trim(),
         Ipv6PoolPrefix = Ipv6PoolPrefix.Trim(),
+        IngressIpv6PoolPrefix = IngressIpv6PoolPrefix.Trim(),
         DefaultClientDnsV4 = DefaultClientDnsV4.Trim(),
         DefaultClientDnsV6 = DefaultClientDnsV6.Trim(),
         PortRangeStart = PortRangeStart,
@@ -1247,6 +1249,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Ipv4PoolCidr = s.Ipv4PoolCidr;
         IngressIpv4PoolCidr = s.IngressIpv4PoolCidr;
         Ipv6PoolPrefix = s.Ipv6PoolPrefix;
+        IngressIpv6PoolPrefix = s.IngressIpv6PoolPrefix;
         DefaultClientDnsV4 = s.DefaultClientDnsV4;
         DefaultClientDnsV6 = s.DefaultClientDnsV6;
         PortRangeStart = s.PortRangeStart;
@@ -1460,16 +1463,43 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var tunnels = _allTunnels.Select(t => t.Model).ToList();
         var nodes = _allIngressNodes.Select(n => n.Model).ToList();
 
+        var previousV4Subnet = item.Model.Ipv4Subnet;
+        var previousV6Subnet = item.Model.Ipv6Subnet;
+
         var updated = await OpenIngressNodeEditorAsync(servers, tunnels, nodes, BuildCurrentSettings(), item.Model);
         if (updated is null) return;
 
+        var subnetChanged =
+            !string.Equals(previousV4Subnet.Trim(), updated.Ipv4Subnet.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(previousV6Subnet.Trim(), updated.Ipv6Subnet.Trim(), StringComparison.OrdinalIgnoreCase);
+
+        // Reload node's clients (they may have been recalculated immediately on subnet/gateway change)
+        var reloadedClients = await _ingressRepo.GetClientsByNodeAsync(updated.Id);
+        _allIngressClients.RemoveAll(c => c.IngressNodeId == updated.Id);
+        _allIngressClients.AddRange(reloadedClients);
+
         var server = _allServers.FirstOrDefault(s => s.Id == updated.ServerId)?.Model;
-        var total = _allIngressClients.Count(c => c.IngressNodeId == updated.Id);
-        var active = _allIngressClients.Count(c => c.IngressNodeId == updated.Id && c.IsEnabled);
+        var total = reloadedClients.Count;
+        var active = reloadedClients.Count(c => c.IsEnabled);
         item.UpdateFromModel(updated, server, total, active);
+
+        var markedRoutes = 0;
+        if (subnetChanged)
+        {
+            foreach (var rc in _allRouteChains.Where(c => c.IngressNodeId == updated.Id && c.LastAppliedUtc.HasValue))
+            {
+                rc.LastAppliedUtc = null;
+                markedRoutes++;
+            }
+            RebuildRouteChainsViewModels();
+        }
+
         ApplyIngressFilter();
         RefreshSelectedNodeClients();
-        StatusBanner = $"Входной узел '{updated.InterfaceName}' обновлён.";
+
+        StatusBanner = subnetChanged
+            ? $"Входной узел '{updated.InterfaceName}' обновлён (адреса устройств пересчитаны: {reloadedClients.Count}, маршрутов к перезаливке: {markedRoutes})."
+            : $"Входной узел '{updated.InterfaceName}' обновлён.";
     }
 
     [RelayCommand]

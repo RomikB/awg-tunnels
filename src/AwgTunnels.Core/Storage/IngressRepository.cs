@@ -41,12 +41,12 @@ public sealed class IngressRepository(AppDatabase db)
                 id, server_id, iface_name, protocol, awg_params_json, direction, endpoint_family,
                 listen_port, subnet_index,
                 ipv4_subnet, ipv4_gateway, ipv6_subnet, ipv6_gateway,
-                dns_v4, dns_v6, mtu, is_enabled, comment, created_utc
+                dns_v4, dns_v6, mtu, use_preshared_keys, is_enabled, comment, created_utc
             ) VALUES (
                 $id, $server_id, $iface_name, $protocol, $awg_params_json, $direction, $endpoint_family,
                 $listen_port, $subnet_index,
                 $ipv4_subnet, $ipv4_gateway, $ipv6_subnet, $ipv6_gateway,
-                $dns_v4, $dns_v6, $mtu, $is_enabled, $comment, $created_utc
+                $dns_v4, $dns_v6, $mtu, $use_preshared_keys, $is_enabled, $comment, $created_utc
             )
             ON CONFLICT(id) DO UPDATE SET
                 server_id = excluded.server_id,
@@ -64,6 +64,7 @@ public sealed class IngressRepository(AppDatabase db)
                 dns_v4 = excluded.dns_v4,
                 dns_v6 = excluded.dns_v6,
                 mtu = excluded.mtu,
+                use_preshared_keys = excluded.use_preshared_keys,
                 is_enabled = excluded.is_enabled,
                 comment = excluded.comment;
             """;
@@ -84,6 +85,7 @@ public sealed class IngressRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$dns_v4", node.DnsV4.Trim());
         cmd.Parameters.AddWithValue("$dns_v6", node.DnsV6.Trim());
         cmd.Parameters.AddWithValue("$mtu", node.Mtu.HasValue ? node.Mtu.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$use_preshared_keys", node.UsePresharedKeys ? 1 : 0);
         cmd.Parameters.AddWithValue("$is_enabled", node.IsEnabled ? 1 : 0);
         cmd.Parameters.AddWithValue("$comment", ToDbNull(node.Comment));
         cmd.Parameters.AddWithValue("$created_utc", node.CreatedUtc.ToString("O"));
@@ -146,11 +148,11 @@ public sealed class IngressRepository(AppDatabase db)
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT INTO ingress_clients (
-                id, ingress_node_id, name, private_key, public_key, host_index,
+                id, ingress_node_id, name, private_key, public_key, preshared_key, host_index,
                 ipv4_address, ipv6_address, remote_endpoint, keepalive_seconds, extra_allowed_ips,
                 awg_client_overrides_json, is_enabled, comment, created_utc
             ) VALUES (
-                $id, $ingress_node_id, $name, $private_key, $public_key, $host_index,
+                $id, $ingress_node_id, $name, $private_key, $public_key, $preshared_key, $host_index,
                 $ipv4_address, $ipv6_address, $remote_endpoint, $keepalive_seconds, $extra_allowed_ips,
                 $awg_client_overrides_json, $is_enabled, $comment, $created_utc
             )
@@ -159,6 +161,7 @@ public sealed class IngressRepository(AppDatabase db)
                 name = excluded.name,
                 private_key = excluded.private_key,
                 public_key = excluded.public_key,
+                preshared_key = excluded.preshared_key,
                 host_index = excluded.host_index,
                 ipv4_address = excluded.ipv4_address,
                 ipv6_address = excluded.ipv6_address,
@@ -175,6 +178,7 @@ public sealed class IngressRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$name", client.Name.Trim());
         cmd.Parameters.AddWithValue("$private_key", client.PrivateKey.Trim());
         cmd.Parameters.AddWithValue("$public_key", client.PublicKey.Trim());
+        cmd.Parameters.AddWithValue("$preshared_key", ToDbNull(client.PresharedKey));
         cmd.Parameters.AddWithValue("$host_index", client.HostIndex);
         cmd.Parameters.AddWithValue("$ipv4_address", client.Ipv4Address.Trim());
         cmd.Parameters.AddWithValue("$ipv6_address", client.Ipv6Address.Trim());
@@ -267,6 +271,7 @@ public sealed class IngressRepository(AppDatabase db)
         DnsV4 = r.GetString(r.GetOrdinal("dns_v4")),
         DnsV6 = r.GetString(r.GetOrdinal("dns_v6")),
         Mtu = GetNullableInt(r, "mtu"),
+        UsePresharedKeys = r.GetInt32(r.GetOrdinal("use_preshared_keys")) != 0,
         IsEnabled = r.GetInt32(r.GetOrdinal("is_enabled")) != 0,
         Comment = GetNullableString(r, "comment"),
         CreatedUtc = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_utc")))
@@ -279,6 +284,7 @@ public sealed class IngressRepository(AppDatabase db)
         Name = r.GetString(r.GetOrdinal("name")),
         PrivateKey = r.GetString(r.GetOrdinal("private_key")),
         PublicKey = r.GetString(r.GetOrdinal("public_key")),
+        PresharedKey = GetNullableString(r, "preshared_key"),
         HostIndex = r.GetInt32(r.GetOrdinal("host_index")),
         Ipv4Address = r.GetString(r.GetOrdinal("ipv4_address")),
         Ipv6Address = r.GetString(r.GetOrdinal("ipv6_address")),

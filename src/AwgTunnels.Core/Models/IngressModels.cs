@@ -306,6 +306,7 @@ public sealed class IngressNode
     public string DnsV4 { get; set; } = "1.1.1.1";
     public string DnsV6 { get; set; } = "2606:4700:4700::1111";
     public int? Mtu { get; set; }
+    public bool UsePresharedKeys { get; set; }
     public bool IsEnabled { get; set; } = true;
     public string? Comment { get; set; }
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
@@ -331,6 +332,7 @@ public sealed class IngressNode
         DnsV4 = DnsV4,
         DnsV6 = DnsV6,
         Mtu = Mtu,
+        UsePresharedKeys = UsePresharedKeys,
         IsEnabled = IsEnabled,
         Comment = Comment,
         CreatedUtc = CreatedUtc
@@ -397,6 +399,7 @@ public sealed class IngressClient
     public string Name { get; set; } = string.Empty;
     public string PrivateKey { get; set; } = string.Empty;
     public string PublicKey { get; set; } = string.Empty;
+    public string? PresharedKey { get; set; }
     public int HostIndex { get; set; }
     public string Ipv4Address { get; set; } = string.Empty;
     public string Ipv6Address { get; set; } = string.Empty;
@@ -423,6 +426,7 @@ public sealed class IngressClient
         Name = Name,
         PrivateKey = PrivateKey,
         PublicKey = PublicKey,
+        PresharedKey = PresharedKey,
         HostIndex = HostIndex,
         Ipv4Address = Ipv4Address,
         Ipv6Address = Ipv6Address,

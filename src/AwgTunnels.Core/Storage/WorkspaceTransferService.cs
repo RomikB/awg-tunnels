@@ -45,7 +45,10 @@ public sealed class WorkspaceTransferService(
             {
                 var clone = c.Clone();
                 if (!includeSecrets)
+                {
                     clone.PrivateKey = string.Empty;
+                    clone.PresharedKey = null;
+                }
                 return clone;
             }).ToList(),
             RouteChains = routeChains.Select(rc => rc.Clone()).ToList()
@@ -216,6 +219,8 @@ public sealed class WorkspaceTransferService(
 
                 if (string.IsNullOrWhiteSpace(incoming.PrivateKey) && existingClient is not null)
                     incoming.PrivateKey = existingClient.PrivateKey;
+                if (string.IsNullOrWhiteSpace(incoming.PresharedKey) && existingClient is not null)
+                    incoming.PresharedKey = existingClient.PresharedKey;
 
                 await ingressRepo.UpsertClientAsync(incoming, ct);
                 if (existingClient is not null)

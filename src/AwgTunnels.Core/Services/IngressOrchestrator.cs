@@ -3,10 +3,17 @@ using AwgTunnels.Core.Storage;
 
 namespace AwgTunnels.Core.Services;
 
+public sealed record IngressNodeSyncOutcome(
+    WgIngressSyncResult? SyncResult,
+    IReadOnlyList<IngressClient> UpdatedClients,
+    bool SubnetChanged,
+    int RoutesMarkedPending);
+
 public sealed class IngressOrchestrator(
     ISshMasterClient sshClient,
     ServerRepository serverRepo,
-    IngressRepository ingressRepo)
+    IngressRepository ingressRepo,
+    RouteChainRepository? routeChainRepo = null)
 {
     public static IngressNode BuildNodeDraft(
         Server server,
@@ -25,8 +32,10 @@ public sealed class IngressOrchestrator(
         var ifaceName = IngressAllocator.GenerateInterfaceName(protocol, usedIfaces);
         var subnet = IngressAllocator.AllocateDualStackSubnet(
             settings.IngressIpv4PoolCidr,
-            settings.Ipv6PoolPrefix,
-            usedIndices);
+            settings.IngressIpv6PoolPrefix,
+            usedIndices,
+            existingNodes.Select(n => n.Ipv4Subnet),
+            existingNodes.Select(n => n.Ipv6Subnet));
 
         var usedPorts = IngressAllocator.GetUsedPortsOnServer(server.Id, existingTunnels, existingNodes);
         var listenPort = TunnelAllocator.AllocatePort(settings.PortRangeStart, settings.PortRangeEnd, usedPorts);
@@ -76,6 +85,7 @@ public sealed class IngressOrchestrator(
             Name = name.Trim(),
             PrivateKey = privateKey,
             PublicKey = publicKey,
+            PresharedKey = node.UsePresharedKeys ? WgKeyGenerator.GeneratePresharedKey() : null,
             HostIndex = addresses.HostIndex,
             Ipv4Address = addresses.Ipv4Cidr,
             Ipv6Address = addresses.Ipv6Cidr,
@@ -90,12 +100,41 @@ public sealed class IngressOrchestrator(
         AppSettings settings,
         CancellationToken ct = default)
     {
+        var outcome = await SyncNodeAndRecalculateAsync(node, server, settings, recalculateClientsOnSubnetChange: false, ct);
+        return outcome.SyncResult;
+    }
+
+    public async Task<IngressNodeSyncOutcome> SyncNodeAndRecalculateAsync(
+        IngressNode node,
+        Server server,
+        AppSettings settings,
+        bool recalculateClientsOnSubnetChange = true,
+        CancellationToken ct = default)
+    {
+        var previous = await ingressRepo.GetNodeByIdAsync(node.Id, ct);
+        var subnetChanged = previous is not null && (
+            !string.Equals(previous.Ipv4Subnet.Trim(), node.Ipv4Subnet.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(previous.Ipv6Subnet.Trim(), node.Ipv6Subnet.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        var clients = await ingressRepo.GetClientsByNodeAsync(node.Id, ct);
+        var gatewayCollision = previous is not null && !subnetChanged && clients.Any(c =>
+            string.Equals(Tunnel.StripCidr(c.Ipv4Address), node.Ipv4GatewayHost, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Tunnel.StripCidr(c.Ipv6Address), node.Ipv6GatewayHost, StringComparison.OrdinalIgnoreCase));
+
+        var clientsToPush = clients;
+        var updatedClients = new List<IngressClient>();
+        if (recalculateClientsOnSubnetChange && (subnetChanged || gatewayCollision) && clients.Count > 0)
+        {
+            var recalculated = IngressAllocator.RecalculateClientsForNodeSubnet(node, clients);
+            clientsToPush = recalculated;
+            updatedClients = recalculated;
+        }
+
         WgIngressSyncResult? syncResult = null;
         if (node.IsEnabled)
         {
             await EnsureServerKeyAsync(node.Protocol, server, settings, ct);
-            var clients = await ingressRepo.GetClientsByNodeAsync(node.Id, ct);
-            syncResult = await PushNodeConfigAsync(node, clients, server, settings, ct);
+            syncResult = await PushNodeConfigAsync(node, clientsToPush, server, settings, ct);
         }
         else
         {
@@ -103,7 +142,14 @@ public sealed class IngressOrchestrator(
         }
 
         await ingressRepo.UpsertNodeAsync(node, ct);
-        return syncResult;
+        foreach (var updatedClient in updatedClients)
+            await ingressRepo.UpsertClientAsync(updatedClient, ct);
+
+        var routesMarkedPending = 0;
+        if (subnetChanged && routeChainRepo is not null)
+            routesMarkedPending = await routeChainRepo.ClearLastAppliedByIngressNodeAsync(node.Id, ct);
+
+        return new IngressNodeSyncOutcome(syncResult, updatedClients, subnetChanged, routesMarkedPending);
     }
 
     public async Task<WgIngressSyncResult?> SaveClientAndSyncAsync(
@@ -200,7 +246,8 @@ public sealed class IngressOrchestrator(
                 Ipv6Allowed = c.Ipv6Address,
                 Endpoint = c.RemoteEndpoint,
                 KeepaliveSeconds = c.KeepaliveSeconds,
-                ExtraAllowedIps = c.ExtraAllowedIps
+                ExtraAllowedIps = c.ExtraAllowedIps,
+                PresharedKey = c.PresharedKey
             })
             .ToList();
 

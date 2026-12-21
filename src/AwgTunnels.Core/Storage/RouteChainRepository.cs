@@ -187,6 +187,15 @@ public sealed class RouteChainRepository(AppDatabase db)
         await tx.CommitAsync(ct);
     }
 
+    public async Task<int> ClearLastAppliedByIngressNodeAsync(Guid ingressNodeId, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE route_chains SET last_applied_utc = NULL WHERE ingress_node_id = $node_id AND last_applied_utc IS NOT NULL;";
+        cmd.Parameters.AddWithValue("$node_id", ingressNodeId.ToString());
+        return await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     private static RouteChain ReadChain(SqliteDataReader r) => new()
     {
         Id = Guid.Parse(r.GetString(r.GetOrdinal("id"))),

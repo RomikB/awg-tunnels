@@ -88,7 +88,10 @@
           <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
 
           <TextBlock Grid.Row="8" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
-          <CheckBox Grid.Row="8" Grid.Column="1" Content="Входной узел включён" IsChecked="{Binding IsEnabled}" />
+          <WrapPanel Grid.Row="8" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <CheckBox Content="Входной узел включён" IsChecked="{Binding IsEnabled}" Margin="0,0,18,0" />
+            <CheckBox Content="Генерировать PresharedKey (PSK) для новых устройств" IsChecked="{Binding UsePresharedKeys}" />
+          </WrapPanel>
         </Grid>
 
         <Border Classes="card" IsVisible="{Binding IsAmneziaWg}" Background="{DynamicResource SurfaceBannerBrush}">
@@ -185,17 +188,25 @@
 
         <Border Classes="card" Background="{DynamicResource SurfaceBannerBrush}">
           <StackPanel Spacing="6">
-            <TextBlock Text="Выделенные клиентские подсети (Hub)" FontWeight="SemiBold" FontSize="12" />
-            <Grid ColumnDefinitions="95,*" RowDefinitions="Auto,Auto,Auto">
-              <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 /24:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,4" />
-              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Ipv4SubnetPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,4" />
+            <TextBlock Text="Клиентские подсети и шлюзы (Hub, dual-stack)" FontWeight="SemiBold" FontSize="12" />
+            <Grid ColumnDefinitions="95,*,8,*" RowDefinitions="Auto,Auto,Auto,Auto">
+              <TextBlock Grid.Row="0" Grid.Column="1" Text="Подсеть" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,0,0,2" />
+              <TextBlock Grid.Row="0" Grid.Column="3" Text="Шлюз узла" FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" Margin="0,0,0,2" />
 
-              <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv6 /64:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,4" />
-              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Ipv6SubnetPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,4" />
+              <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 /24:" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,6" />
+              <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv4Subnet}" Watermark="10.210.1.0/24" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
+              <TextBox Grid.Row="1" Grid.Column="3" Text="{Binding Ipv4Gateway}" Watermark="10.210.1.1/24" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
 
-              <TextBlock Grid.Row="2" Grid.Column="0" Text="Endpoint:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,0" />
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding EndpointPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" />
+              <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 /64:" Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" Margin="0,0,8,6" />
+              <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6Subnet}" Watermark="fdXX:...:01::/64" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
+              <TextBox Grid.Row="2" Grid.Column="3" Text="{Binding Ipv6Gateway}" Watermark="fdXX:...:01::1/64" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
+
+              <TextBlock Grid.Row="3" Grid.Column="0" Text="Endpoint:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,0" />
+              <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding EndpointPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" />
             </Grid>
+            <TextBlock Text="При изменении подсети адреса всех устройств узла пересчитываются сразу, а связанные маршруты помечаются к перезаливке."
+                       IsVisible="{Binding !IsNew}"
+                       FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" TextWrapping="Wrap" />
           </StackPanel>
         </Border>
       </StackPanel>

@@ -29,15 +29,15 @@
       <StackPanel Spacing="12" Margin="0,0,6,0">
         <TextBlock Text="{Binding NodeHeader}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas,Menlo,monospace" />
 
-        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
           <TextBlock Grid.Row="0" Grid.Column="0" Text="Имя устройства *" VerticalAlignment="Center" Margin="0,0,10,8" />
           <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name}" Watermark="Например: phone, laptop, tablet" Margin="0,0,0,8" />
 
           <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 /32" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv4Address}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv4Address}" Watermark="Например: 10.210.1.2/32" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
 
           <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 /128" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6Address}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6Address}" Watermark="Например: fdXX::2/128" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
 
           <TextBlock Grid.Row="3" Grid.Column="0" Text="PublicKey" VerticalAlignment="Center" Margin="0,0,10,8" />
           <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
@@ -46,11 +46,20 @@
                     ToolTip.Tip="Создать новую пару X25519 ключей (старый конфиг устройства перестанет работать)" />
           </Grid>
 
-          <TextBlock Grid.Row="4" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="PresharedKey" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <Grid Grid.Row="4" Grid.Column="1" ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,8">
+            <TextBox Grid.Column="0" Text="{Binding PresharedKey}" Watermark="Опционально (32-байтовый Base64)" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,6,0" />
+            <Button Grid.Column="1" Content="Создать" Command="{Binding GeneratePresharedKeyCommand}" Margin="0,0,6,0"
+                    ToolTip.Tip="Сгенерировать случайный 32-байтовый PresharedKey (добавится на сервер и в .conf / QR)" />
+            <Button Grid.Column="2" Content="✕" Command="{Binding ClearPresharedKeyCommand}" Padding="8,4"
+                    ToolTip.Tip="Удалить PresharedKey" />
+          </Grid>
 
-          <TextBlock Grid.Row="5" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
-          <CheckBox Grid.Row="5" Grid.Column="1" Content="Устройство включено (добавлено на сервер)" IsChecked="{Binding IsEnabled}" />
+          <TextBlock Grid.Row="5" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="6" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <CheckBox Grid.Row="6" Grid.Column="1" Content="Устройство включено (добавлено на сервер)" IsChecked="{Binding IsEnabled}" />
         </Grid>
 
         <Border Classes="card" IsVisible="{Binding IsAmneziaWg}" Background="{DynamicResource SurfaceBannerBrush}">

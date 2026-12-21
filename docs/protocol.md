@@ -17,7 +17,7 @@ Contract between the desktop client (`AwgTunnels.Core` / `AwgTunnels.UI`) and th
 
 ---
 
-## Commands (Implemented in `0.7.0`)
+## Commands (Implemented in `0.8.0`)
 
 ### `--version` / `-v`
 Prints `awg-master <version>`.
@@ -31,7 +31,7 @@ Collects host metadata, installed tool availability, and the server's WireGuard 
 ```json
 {
   "ok": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "hostname": "de1",
   "os": "Ubuntu 24.04.5 LTS",
   "kernel": "6.8.0-45-generic",
@@ -58,8 +58,8 @@ Downloads `scripts/awg-master.sh` from GitHub, strips `\r`, checks `#!` shebang,
 ```json
 {
   "ok": true,
-  "previous_version": "0.6.0",
-  "new_version": "0.7.0"
+  "previous_version": "0.7.0",
+  "new_version": "0.8.0"
 }
 ```
 
@@ -107,10 +107,10 @@ Toggles transit mode (`Table = off`, `AllowedIPs = 0.0.0.0/0, ::/0`) on an exist
 Creates or updates an ingress WireGuard hub interface (`/etc/wireguard/<iface>.conf`, `0600`). Peer list is supplied via `--peers-b64` or `stdin`, one peer per line (no `jq` required):
 
 ```text
-<pubkey> <ipv4/32> <ipv6/128> [endpoint=<host:port>] [keepalive=<sec>] [extra_allowed=<cidr1,cidr2>]
+<pubkey> <ipv4/32> <ipv6/128> [endpoint=<host:port>] [keepalive=<sec>] [extra_allowed=<cidr1,cidr2>] [psk=<base64>]
 ```
 
-The optional `endpoint=`, `keepalive=`, and `extra_allowed=` tokens are reserved for future outbound-initiated (`OutboundInitiator`) ingress nodes. If the interface is already up with the same `Address` and `ListenPort`, peers are applied live via `wg syncconf` without dropping active sessions (`"reloaded_live": true`). Otherwise `wg-quick up` is run and `wg-quick@<iface>` is enabled.
+The optional `endpoint=`, `keepalive=`, and `extra_allowed=` tokens are reserved for future outbound-initiated (`OutboundInitiator`) ingress nodes. The optional `psk=` token (32-byte Base64, added in `0.8.0`) writes `PresharedKey = <base64>` into `[Peer]`. If the interface is already up with the same `Address` and `ListenPort`, peers are applied live via `wg syncconf` without dropping active sessions (`"reloaded_live": true`). Otherwise `wg-quick up` is run and `wg-quick@<iface>` is enabled.
 
 ```json
 {
@@ -250,7 +250,7 @@ Runs `iperf3 -c ... -J` bound to the local tunnel IP and prints the native `iper
 
 ---
 
-## AmneziaWG Ingress Commands (Updated in `0.7.0`)
+## AmneziaWG Ingress Commands (Updated in `0.8.0`)
 
 ### `awg key-ensure --json`
 Ensures the server has a single shared AmneziaWG private key at `/etc/amnezia/amneziawg/server.key` (`root:root`, mode `0600`) and matching public key at `/etc/amnezia/amneziawg/server.pub` (`0644`). The private key never leaves the server.
@@ -308,8 +308,8 @@ Parses `awg show all dump` into JSON **without** exposing private keys. Because 
 
 - **Internal addressing (always dual-stack):**
   - Inter-server IPv4 pool: default `10.200.0.0/16`, `/30` per tunnel (16,384 tunnels). Side A = `.1/30`, Side B = `.2/30`.
-  - Inter-server IPv6 pool: random RFC 4193 ULA prefix `fdXX:XXXX:XXXX::/48`, `/126` per tunnel (hextet `0x0001..0x7fff`, `::1/126`, `::2/126`).
+  - Inter-server IPv6 pool: independent random RFC 4193 ULA prefix `fdXX:XXXX:XXXX:XX00::/56` (expandable to `/52`), one dedicated `/64` per tunnel (`::1/126`, `::2/126`).
   - Ingress IPv4 pool: default `10.210.0.0/16`, `/24` per ingress node (gateway `.1/24`, clients `.2/32 .. .254/32`).
-  - Ingress IPv6 pool: same ULA `/48`, `/64` per ingress node (hextet `0x8001..0xffff`, gateway `::1/64`, clients `::2/128 .. ::fe/128`).
+  - Ingress IPv6 pool: independent random RFC 4193 ULA prefix `fdXX:XXXX:XXXX:XX00::/56`, `/64` per ingress node (starting at `:01::/64`, gateway `::1/64`, clients `::2/128 .. ::fe/128`).
   - Ingress interface naming: `<proto>-in-<N>` (e.g., `wg-in-1`, `awg-in-1`, ≤ 15 chars).
   - `AllowedIPs`: tunnel peer addresses only (`<peer_ipv4>/32, <peer_ipv6>/128`) in standard mode, or `0.0.0.0/0, ::/0` with `Table = off` in transit mode.

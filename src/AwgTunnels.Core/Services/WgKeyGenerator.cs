@@ -24,6 +24,27 @@ public static class WgKeyGenerator
         return (Convert.ToBase64String(privateKey), Convert.ToBase64String(publicKey));
     }
 
+    public static string GeneratePresharedKey()
+    {
+        Span<byte> psk = stackalloc byte[KeyLength];
+        RandomNumberGenerator.Fill(psk);
+        return Convert.ToBase64String(psk);
+    }
+
+    public static bool IsValidKey32(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+        try
+        {
+            return Convert.FromBase64String(value.Trim()).Length == KeyLength;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static string DerivePublicKey(string privateKeyBase64)
     {
         if (string.IsNullOrWhiteSpace(privateKeyBase64))

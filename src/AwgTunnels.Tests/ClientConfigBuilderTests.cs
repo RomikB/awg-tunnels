@@ -282,4 +282,21 @@ public sealed class ClientConfigBuilderTests
         Assert.DoesNotContain("I1 = ", confNoJunk);
         Assert.DoesNotContain("ContentPaddingAddition = ", confNoJunk);
     }
+
+    [Fact]
+    public void Build_IncludesPresharedKeyOnlyWhenSet()
+    {
+        var server = new Server { Slug = "s1", Ipv4Address = "1.2.3.4", WgPublicKey = "srvWgPub=" };
+        var node = new IngressNode { Protocol = TunnelProtocol.WireGuard, EndpointFamily = TransportAddressFamily.Ipv4, ListenPort = 51850 };
+
+        var withoutPsk = new IngressClient { Name = "no-psk", PrivateKey = "cliPriv=", Ipv4Address = "10.210.1.2/32", Ipv6Address = "fd42::2/128" };
+        Assert.DoesNotContain("PresharedKey", ClientConfigBuilder.Build(node, withoutPsk, server));
+
+        var psk = WgKeyGenerator.GeneratePresharedKey();
+        Assert.True(WgKeyGenerator.IsValidKey32(psk));
+        Assert.False(WgKeyGenerator.IsValidKey32("not-a-valid-key"));
+
+        var withPsk = new IngressClient { Name = "with-psk", PrivateKey = "cliPriv=", PresharedKey = psk, Ipv4Address = "10.210.1.3/32", Ipv6Address = "fd42::3/128" };
+        Assert.Contains($"PresharedKey = {psk}", ClientConfigBuilder.Build(node, withPsk, server));
+    }
 }

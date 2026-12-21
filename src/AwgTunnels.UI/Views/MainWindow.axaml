@@ -939,31 +939,34 @@
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Text="Пулы адресов и портов (для новых туннелей и входных узлов)" FontWeight="SemiBold" />
-                <Grid ColumnDefinitions="180,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+                <Grid ColumnDefinitions="195,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
                   <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 суперблок (/30)" VerticalAlignment="Center" Margin="0,0,12,8" />
                   <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Ipv4PoolCidr}" Margin="0,0,0,8" />
 
                   <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 пул клиентов (/24)" VerticalAlignment="Center" Margin="0,0,12,8" />
                   <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding IngressIpv4PoolCidr}" Margin="0,0,0,8" />
 
-                  <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 ULA префикс (/48)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 пул внутренних (/56)" VerticalAlignment="Center" Margin="0,0,12,8" />
                   <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6PoolPrefix}" Margin="0,0,0,8" />
 
-                  <TextBlock Grid.Row="3" Grid.Column="0" Text="DNS клиентов (v4 / v6)" VerticalAlignment="Center" Margin="0,0,12,8" />
-                  <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,8,*" Margin="0,0,0,8">
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="IPv6 пул входных нод (/56)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding IngressIpv6PoolPrefix}" Margin="0,0,0,8" />
+
+                  <TextBlock Grid.Row="4" Grid.Column="0" Text="DNS клиентов (v4 / v6)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <Grid Grid.Row="4" Grid.Column="1" ColumnDefinitions="*,8,*" Margin="0,0,0,8">
                     <TextBox Grid.Column="0" Text="{Binding DefaultClientDnsV4}" Watermark="1.1.1.1" />
                     <TextBox Grid.Column="2" Text="{Binding DefaultClientDnsV6}" Watermark="2606:4700:4700::1111" />
                   </Grid>
 
-                  <TextBlock Grid.Row="4" Grid.Column="0" Text="UDP порты (от / до)" VerticalAlignment="Center" Margin="0,0,12,8" />
-                  <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                  <TextBlock Grid.Row="5" Grid.Column="0" Text="UDP порты (от / до)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
                     <NumericUpDown Value="{Binding PortRangeStart}" Minimum="1024" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
                     <TextBlock Text="—" VerticalAlignment="Center" />
                     <NumericUpDown Value="{Binding PortRangeEnd}" Minimum="1024" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
                   </StackPanel>
 
-                  <TextBlock Grid.Row="5" Grid.Column="0" Text="Тема интерфейса" VerticalAlignment="Center" Margin="0,0,12,0" />
-                  <ComboBox Grid.Row="5" Grid.Column="1" SelectedIndex="{Binding ThemeIndex}" Width="160">
+                  <TextBlock Grid.Row="6" Grid.Column="0" Text="Тема интерфейса" VerticalAlignment="Center" Margin="0,0,12,0" />
+                  <ComboBox Grid.Row="6" Grid.Column="1" SelectedIndex="{Binding ThemeIndex}" Width="160">
                     <ComboBoxItem Content="Тёмная" />
                     <ComboBoxItem Content="Светлая" />
                   </ComboBox>

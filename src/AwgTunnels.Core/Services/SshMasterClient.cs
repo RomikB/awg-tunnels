@@ -323,7 +323,7 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         return result;
     }
 
-    private static string BuildIngressPeersPayload(IReadOnlyList<WgIngressPeerSpec> peers)
+    internal static string BuildIngressPeersPayload(IReadOnlyList<WgIngressPeerSpec> peers)
     {
         if (peers.Count == 0)
             return string.Empty;
@@ -341,6 +341,8 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
                 sb.Append(" keepalive=").Append(peer.KeepaliveSeconds.Value);
             if (!string.IsNullOrWhiteSpace(peer.ExtraAllowedIps))
                 sb.Append(" extra_allowed=").Append(peer.ExtraAllowedIps.Trim().Replace(" ", ""));
+            if (!string.IsNullOrWhiteSpace(peer.PresharedKey))
+                sb.Append(" psk=").Append(peer.PresharedKey.Trim());
 
             sb.Append('\n');
         }

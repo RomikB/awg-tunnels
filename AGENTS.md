@@ -16,11 +16,11 @@
 .gitattributes                  # *.sh text eol=lf
 AGENTS.md / README.md
 docs/
-├── protocol.md                 # CLI/JSON контракт awg-master v0.7.0 и адресация
+├── protocol.md                 # CLI/JSON контракт awg-master v0.8.0 и адресация
 └── ingress-and-routing-plan.md # Архитектура ingress и L3 PBR (Вариант 2Б)
 scripts/
 ├── init.sh                     # Разовый bootstrap от root + опциональная установка утилит
-└── awg-master.sh               # Мастер-скрипт v0.7.0 -> /usr/local/sbin/awg-master (0700)
+└── awg-master.sh               # Мастер-скрипт v0.8.0 -> /usr/local/sbin/awg-master (0700)
 src/
 ├── AwgTunnels.sln
 ├── AwgTunnels.Core/            # Models/, Storage/, Services/ (без зависимости от UI)
@@ -49,8 +49,8 @@ SQLite БД: `%LOCALAPPDATA%\AwgTunnels\awg-tunnels.db` (Windows) или `LocalA
 - Экземпляры `ISshMasterClient` и `TunnelOrchestrator` шарятся между `MainWindow` и диалогами; на `ShutdownRequested` вызывается `Dispose()`.
 
 ### Туннели, адресация и именование
-- На сервер — один ключ WG (`/etc/wireguard/server.key`, `0600`) и отдельный ключ AWG (`/etc/amnezia/amneziawg/server.key`, `0600`). Preshared-ключи не используются.
-- Внутри туннелей всегда **dual-stack**: IPv4 `/30` (`10.200.0.0/16`) + IPv6 `/126` (ULA `/48`, hextet `0x0001..0x7fff`).
+- На сервер — один ключ WG (`/etc/wireguard/server.key`, `0600`) и отдельный ключ AWG (`/etc/amnezia/amneziawg/server.key`, `0600`). На межсерверных туннелях preshared-ключи не используются; для входных узлов поддерживается опциональный per-client `PresharedKey` (`psk=<base64>` в `wg/awg ingress-sync`, флаг `IngressNode.UsePresharedKeys`).
+- Внутри туннелей всегда **dual-stack**: IPv4 `/30` (`10.200.0.0/16`) + IPv6 из отдельного пула `Ipv6PoolPrefix` (`/56`, расширяемого до `/52`: по одному `/64` на туннель с адресами `::1/126`, `::2/126`).
 - `AllowedIPs`: узкие адреса соседа в обычном режиме; при `IsTransit = true` — `Table = off` и `AllowedIPs = 0.0.0.0/0, ::/0` (kernel-маршруты `/30`, `/126` остаются в `main`).
 - Внешний `Endpoint` строгий, без скрытого fallback (`IPv4` / `IPv6` / `Домен`).
 - Имя интерфейса (≤ 15 символов): `<proto>-<peer_slug>-<af><dir><idx>` (`wg`/`awg`, slug `^[a-z][a-z0-9]{1,4}$`, `4`/`6`/`d`, `o`/`i`/`b`, `1..`).
@@ -58,7 +58,7 @@ SQLite БД: `%LOCALAPPDATA%\AwgTunnels\awg-tunnels.db` (Windows) или `LocalA
 
 ### Ingress и маршрутизация (Вариант 2Б)
 - Имя входного интерфейса: `<proto>-in-<N>` (`wg-in-1`, `awg-in-1`, ≤ 15 символов).
-- Пулы не пересекаются с туннелями: IPv4 `/24` из `IngressIpv4PoolCidr` (`10.210.0.0/16`, шлюз `.1/24`, клиенты `.2..254/32`), IPv6 `/64` из того же ULA `/48` (hextet `0x8001..0xffff`).
+- Пулы не пересекаются с туннелями: IPv4 `/24` из `IngressIpv4PoolCidr` (`10.210.0.0/16`, шлюз `.1/24`, клиенты `.2..254/32`), IPv6 `/64` из отдельного пула `IngressIpv6PoolPrefix` (`/56`, начиная с `:01::/64`). Подсети/шлюзы узлов и адреса клиентов редактируются вручную; при смене подсети узла адреса клиентов пересчитываются сразу, а связанные маршруты помечаются `last_applied_utc = NULL` к перезаливке.
 - Приватные X25519-ключи клиентов генерируются локально (`WgKeyGenerator`) и **не отправляются** на сервер.
 - **AmneziaWG (`2.0` и `3.1` по умолчанию; `1.0` не поддерживается):**
   - На сервер уходят `S1–S4`, `H1–H4`, а для `3.1` — `HeaderProtectionKey` (`S1–S4 ≥ 12`, `H1–H4 = 1..4`), `RandomTrailers` (сервер + клиенты), `DisableCookies` (только сервер), `ContentPaddingAddition` (`0..1280` или `min-max`).

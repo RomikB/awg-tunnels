@@ -98,7 +98,9 @@ public sealed class TunnelOrchestrator(
         var subnets = TunnelAllocator.AllocateDualStackSubnets(
             settings.Ipv4PoolCidr,
             settings.Ipv6PoolPrefix,
-            usedIndices);
+            usedIndices,
+            existingTunnels.Select(t => t.Ipv4Subnet),
+            existingTunnels.Select(t => t.Ipv6Subnet));
 
         var listenPort = TunnelAllocator.AllocatePort(
             settings.PortRangeStart,

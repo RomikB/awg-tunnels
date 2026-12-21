@@ -90,6 +90,8 @@ public static class ClientConfigBuilder
         sb.Append('\n');
         sb.Append("[Peer]\n");
         sb.Append("PublicKey = ").Append(serverPubKey.Trim()).Append('\n');
+        if (!string.IsNullOrWhiteSpace(client.PresharedKey))
+            sb.Append("PresharedKey = ").Append(client.PresharedKey.Trim()).Append('\n');
         sb.Append("AllowedIPs = 0.0.0.0/0, ::/0\n");
         sb.Append("Endpoint = ").Append(TunnelOrchestrator.FormatEndpoint(host, node.ListenPort)).Append('\n');
         sb.Append("PersistentKeepalive = 25\n");

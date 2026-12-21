@@ -14,7 +14,8 @@ public sealed class AppSettings
 
     public string Ipv4PoolCidr { get; set; } = "10.200.0.0/16";
     public string IngressIpv4PoolCidr { get; set; } = "10.210.0.0/16";
-    public string Ipv6PoolPrefix { get; set; } = GenerateRandomUlaPrefix();
+    public string Ipv6PoolPrefix { get; set; } = GenerateRandomUlaPrefix56();
+    public string IngressIpv6PoolPrefix { get; set; } = GenerateRandomUlaPrefix56();
     public string DefaultClientDnsV4 { get; set; } = "1.1.1.1";
     public string DefaultClientDnsV6 { get; set; } = "2606:4700:4700::1111";
     public int PortRangeStart { get; set; } = 51820;
@@ -49,6 +50,7 @@ public sealed class AppSettings
         Ipv4PoolCidr = Ipv4PoolCidr,
         IngressIpv4PoolCidr = IngressIpv4PoolCidr,
         Ipv6PoolPrefix = Ipv6PoolPrefix,
+        IngressIpv6PoolPrefix = IngressIpv6PoolPrefix,
         DefaultClientDnsV4 = DefaultClientDnsV4,
         DefaultClientDnsV6 = DefaultClientDnsV6,
         PortRangeStart = PortRangeStart,
@@ -72,10 +74,12 @@ public sealed class AppSettings
         AwgDefaultContentPaddingAddition = AwgDefaultContentPaddingAddition
     };
 
-    public static string GenerateRandomUlaPrefix()
+    public static string GenerateRandomUlaPrefix() => GenerateRandomUlaPrefix56();
+
+    public static string GenerateRandomUlaPrefix56()
     {
-        Span<byte> bytes = stackalloc byte[5];
+        Span<byte> bytes = stackalloc byte[6];
         RandomNumberGenerator.Fill(bytes);
-        return $"fd{bytes[0]:x2}:{bytes[1]:x2}{bytes[2]:x2}:{bytes[3]:x2}{bytes[4]:x2}::/48";
+        return $"fd{bytes[0]:x2}:{bytes[1]:x2}{bytes[2]:x2}:{bytes[3]:x2}{bytes[4]:x2}:{bytes[5]:x2}00::/56";
     }
 }

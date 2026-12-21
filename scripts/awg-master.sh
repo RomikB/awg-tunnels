@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_VERSION="0.7.0"
+readonly SCRIPT_VERSION="0.8.0"
 readonly SELF_PATH="/usr/local/sbin/awg-master"
 readonly DEFAULT_REPO="RomikB/awg-tunnels"
 readonly DEFAULT_REF="main"
@@ -846,7 +846,7 @@ cmd_wg_ingress_sync() {
         validate_cidr_v4 "$p_v4" || json_fail "$json_mode" "invalid peer IPv4 CIDR: '${p_v4}'"
         validate_cidr_v6 "$p_v6" || json_fail "$json_mode" "invalid peer IPv6 CIDR: '${p_v6}'"
 
-        local p_ep="" p_ka="" p_extra=""
+        local p_ep="" p_ka="" p_extra="" p_psk=""
         local i
         for ((i = 3; i < ${#parts[@]}; i++)); do
             local tok="${parts[i]}"
@@ -869,6 +869,10 @@ cmd_wg_ingress_sync() {
                         validate_cidr "$ec" || json_fail "$json_mode" "invalid extra_allowed CIDR: '${ec}'"
                     done
                     ;;
+                psk=*)
+                    p_psk="${tok#psk=}"
+                    validate_pubkey "$p_psk" || json_fail "$json_mode" "invalid peer preshared key"
+                    ;;
                 *)
                     json_fail "$json_mode" "unknown peer option: '${tok}'"
                     ;;
@@ -884,6 +888,9 @@ cmd_wg_ingress_sync() {
             echo ""
             echo "[Peer]"
             echo "PublicKey = ${p_pub}"
+            if [ -n "$p_psk" ]; then
+                echo "PresharedKey = ${p_psk}"
+            fi
             echo "AllowedIPs = ${p_allowed}"
             if [ -n "$p_ep" ]; then
                 echo "Endpoint = ${p_ep}"
@@ -1918,7 +1925,7 @@ cmd_awg_ingress_sync() {
         validate_cidr_v4 "$p_v4" || json_fail "$json_mode" "invalid peer IPv4 CIDR: '${p_v4}'"
         validate_cidr_v6 "$p_v6" || json_fail "$json_mode" "invalid peer IPv6 CIDR: '${p_v6}'"
 
-        local p_ep="" p_ka="" p_extra=""
+        local p_ep="" p_ka="" p_extra="" p_psk=""
         local i
         for ((i = 3; i < ${#parts[@]}; i++)); do
             local tok="${parts[i]}"
@@ -1941,6 +1948,10 @@ cmd_awg_ingress_sync() {
                         validate_cidr "$ec" || json_fail "$json_mode" "invalid extra_allowed CIDR: '${ec}'"
                     done
                     ;;
+                psk=*)
+                    p_psk="${tok#psk=}"
+                    validate_pubkey "$p_psk" || json_fail "$json_mode" "invalid peer preshared key"
+                    ;;
                 *)
                     json_fail "$json_mode" "unknown peer option: '${tok}'"
                     ;;
@@ -1956,6 +1967,9 @@ cmd_awg_ingress_sync() {
             echo ""
             echo "[Peer]"
             echo "PublicKey = ${p_pub}"
+            if [ -n "$p_psk" ]; then
+                echo "PresharedKey = ${p_psk}"
+            fi
             echo "AllowedIPs = ${p_allowed}"
             if [ -n "$p_ep" ]; then
                 echo "Endpoint = ${p_ep}"

@@ -75,36 +75,64 @@ public sealed class TunnelAllocatorTests
     }
 
     [Fact]
-    public void AllocateDualStackSubnets_ZeroAndHighIndex_ComputesCorrectCidrs()
+    public void AllocateDualStackSubnets_UsesDedicatedSlash64From56PoolAndSupportsSlash52()
     {
         var first = TunnelAllocator.AllocateDualStackSubnets(
             "10.200.0.0/16",
-            "fd42:1a2b:3c4d::/48",
+            "fd42:1a2b:3c4d:aa00::/56",
             new HashSet<int>());
 
         Assert.Equal(0, first.SubnetIndex);
         Assert.Equal("10.200.0.0/30", first.Ipv4Subnet);
         Assert.Equal("10.200.0.1/30", first.Ipv4A);
         Assert.Equal("10.200.0.2/30", first.Ipv4B);
-        Assert.Equal("fd42:1a2b:3c4d:1::/126", first.Ipv6Subnet);
-        Assert.Equal("fd42:1a2b:3c4d:1::1/126", first.Ipv6A);
-        Assert.Equal("fd42:1a2b:3c4d:1::2/126", first.Ipv6B);
+        Assert.Equal("fd42:1a2b:3c4d:aa00::/126", first.Ipv6Subnet);
+        Assert.Equal("fd42:1a2b:3c4d:aa00::1/126", first.Ipv6A);
+        Assert.Equal("fd42:1a2b:3c4d:aa00::2/126", first.Ipv6B);
 
-        var used = new HashSet<int>(Enumerable.Range(0, 305));
+        var second = TunnelAllocator.AllocateDualStackSubnets(
+            "10.200.0.0/16",
+            "fd42:1a2b:3c4d:aa00::/56",
+            new HashSet<int> { 0 });
+
+        Assert.Equal(1, second.SubnetIndex);
+        Assert.Equal("fd42:1a2b:3c4d:aa01::/126", second.Ipv6Subnet);
+        Assert.Equal("fd42:1a2b:3c4d:aa01::1/126", second.Ipv6A);
+        Assert.Equal("fd42:1a2b:3c4d:aa01::2/126", second.Ipv6B);
+
+        // Skipping occupied CIDR even when subnet_index differs
+        var skipOccupied = TunnelAllocator.AllocateDualStackSubnets(
+            "10.200.0.0/16",
+            "fd42:1a2b:3c4d:aa00::/56",
+            new HashSet<int>(),
+            existingIpv6Subnets: ["fd42:1a2b:3c4d:aa00::/126"]);
+
+        Assert.Equal(1, skipOccupied.SubnetIndex);
+        Assert.Equal("fd42:1a2b:3c4d:aa01::/126", skipOccupied.Ipv6Subnet);
+
+        // /56 exhaustion throws clear message suggesting /52
+        Assert.Throws<InvalidOperationException>(() =>
+            TunnelAllocator.AllocateDualStackSubnets(
+                "10.200.0.0/16",
+                "fd42:1a2b:3c4d:aa00::/56",
+                new HashSet<int>(Enumerable.Range(0, 256))));
+
+        // Expanding to /52 unlocks >256 tunnels cleanly
+        var used52 = new HashSet<int>(Enumerable.Range(0, 305));
         var high = TunnelAllocator.AllocateDualStackSubnets(
             "10.200.0.0/16",
-            "fd42:1a2b:3c4d::/48",
-            used);
+            "fd42:1a2b:3c4d:a000::/52",
+            used52);
 
         Assert.Equal(305, high.SubnetIndex);
         // 305 * 4 = 1220 -> 4*256 + 196 -> 10.200.4.196/30
         Assert.Equal("10.200.4.196/30", high.Ipv4Subnet);
         Assert.Equal("10.200.4.197/30", high.Ipv4A);
         Assert.Equal("10.200.4.198/30", high.Ipv4B);
-        // 305 + 1 = 306 = 0x132
-        Assert.Equal("fd42:1a2b:3c4d:132::/126", high.Ipv6Subnet);
-        Assert.Equal("fd42:1a2b:3c4d:132::1/126", high.Ipv6A);
-        Assert.Equal("fd42:1a2b:3c4d:132::2/126", high.Ipv6B);
+        // 0xa000 + 305 (0x131) = 0xa131
+        Assert.Equal("fd42:1a2b:3c4d:a131::/126", high.Ipv6Subnet);
+        Assert.Equal("fd42:1a2b:3c4d:a131::1/126", high.Ipv6A);
+        Assert.Equal("fd42:1a2b:3c4d:a131::2/126", high.Ipv6B);
     }
 
     [Fact]

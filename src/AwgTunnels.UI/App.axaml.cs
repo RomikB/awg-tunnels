@@ -30,7 +30,7 @@ public partial class App : Application
             var transferService = new WorkspaceTransferService(serverRepo, settingsRepo, tunnelRepo, ingressRepo, routeChainRepo);
             var sshClient = new SshMasterClient();
             var tunnelOrchestrator = new TunnelOrchestrator(sshClient, serverRepo, tunnelRepo);
-            var ingressOrchestrator = new IngressOrchestrator(sshClient, serverRepo, ingressRepo);
+            var ingressOrchestrator = new IngressOrchestrator(sshClient, serverRepo, ingressRepo, routeChainRepo);
             var routingOrchestrator = new RoutingOrchestrator(sshClient, serverRepo, tunnelRepo, ingressRepo, routeChainRepo);
             var benchmarkOrchestrator = new BenchmarkOrchestrator(sshClient, benchmarkRepo);
 

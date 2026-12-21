@@ -157,6 +157,7 @@ public sealed class WgIngressPeerSpec
     public string? Endpoint { get; init; }
     public int? KeepaliveSeconds { get; init; }
     public string? ExtraAllowedIps { get; init; }
+    public string? PresharedKey { get; init; }
 }
 
 public sealed class WgIngressSyncRequest

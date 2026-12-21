@@ -9,6 +9,7 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
 {
     private readonly IngressNode _node;
     private readonly Server _server;
+    private readonly IReadOnlyList<IngressClient> _otherClients;
     private readonly AppSettings _settings;
     private readonly IngressOrchestrator _orchestrator;
     private readonly IngressClient _draft;
@@ -25,6 +26,7 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
     [ObservableProperty] private string _ipv4Address = string.Empty;
     [ObservableProperty] private string _ipv6Address = string.Empty;
     [ObservableProperty] private string _publicKey = string.Empty;
+    [ObservableProperty] private string _presharedKey = string.Empty;
     [ObservableProperty] private bool _isEnabled = true;
     [ObservableProperty] private string _comment = string.Empty;
     [ObservableProperty] private string _validationMessage = string.Empty;
@@ -61,11 +63,13 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
         _draft = editingClient is not null
             ? editingClient.Clone()
             : IngressOrchestrator.BuildClientDraft(node, string.Empty, existingClients);
+        _otherClients = existingClients.Where(c => c.Id != _draft.Id).ToList();
 
         Name = _draft.Name;
         Ipv4Address = _draft.Ipv4Address;
         Ipv6Address = _draft.Ipv6Address;
         PublicKey = _draft.PublicKey;
+        PresharedKey = _draft.PresharedKey ?? string.Empty;
         IsEnabled = _draft.IsEnabled;
         Comment = _draft.Comment ?? string.Empty;
 
@@ -119,12 +123,46 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void GeneratePresharedKey()
+    {
+        PresharedKey = WgKeyGenerator.GeneratePresharedKey();
+        ValidationMessage = string.Empty;
+    }
+
+    [RelayCommand]
+    private void ClearPresharedKey()
+    {
+        PresharedKey = string.Empty;
+        ValidationMessage = string.Empty;
+    }
+
+    [RelayCommand]
     private async Task SaveAsync()
     {
         ValidationMessage = string.Empty;
         if (string.IsNullOrWhiteSpace(Name))
         {
             ValidationMessage = "Укажите имя устройства (например, phone или laptop).";
+            return;
+        }
+
+        var addrErrors = IngressAllocator.ValidateAndNormalizeClientAddresses(
+            _node,
+            Ipv4Address,
+            Ipv6Address,
+            _otherClients,
+            out var hostIndex,
+            out var normV4,
+            out var normV6);
+        if (addrErrors.Count > 0)
+        {
+            ValidationMessage = string.Join(" ", addrErrors);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(PresharedKey) && !WgKeyGenerator.IsValidKey32(PresharedKey))
+        {
+            ValidationMessage = "PresharedKey должен быть корректным 32-байтовым Base64 ключом (или оставьте поле пустым).";
             return;
         }
 
@@ -154,8 +192,15 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
         }
 
         _draft.Name = Name.Trim();
+        _draft.PresharedKey = string.IsNullOrWhiteSpace(PresharedKey) ? null : PresharedKey.Trim();
+        _draft.HostIndex = hostIndex;
+        _draft.Ipv4Address = normV4;
+        _draft.Ipv6Address = normV6;
         _draft.IsEnabled = IsEnabled;
         _draft.Comment = string.IsNullOrWhiteSpace(Comment) ? null : Comment.Trim();
+
+        Ipv4Address = normV4;
+        Ipv6Address = normV6;
 
         IsSaving = true;
         try
