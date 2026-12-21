@@ -21,6 +21,7 @@ public sealed partial class IngressClientItemViewModel : ObservableObject
 
     public Guid Id => Model.Id;
     public Guid IngressNodeId => Model.IngressNodeId;
+    public bool CanExportConfig => !string.IsNullOrWhiteSpace(Model.PrivateKey);
     public string ToggleTooltip => IsEnabled ? "Отключить устройство" : "Включить устройство";
     public string ToggleIcon => IsEnabled ? "⏸" : "▶";
 
@@ -44,6 +45,7 @@ public sealed partial class IngressClientItemViewModel : ObservableObject
         Ipv6Address = model.Ipv6Address;
         AddressesDisplay = $"{model.Ipv4Host} · {model.Ipv6Host}";
         IsEnabled = model.IsEnabled;
+        OnPropertyChanged(nameof(CanExportConfig));
 
         if (!model.IsEnabled)
         {
@@ -90,7 +92,9 @@ public sealed partial class IngressClientItemViewModel : ObservableObject
 
         HandshakeDisplay = FormatHandshakeAgo(peer.LatestHandshakeUnix);
         TrafficDisplay = $"{FormatBytes(peer.RxBytes)} / {FormatBytes(peer.TxBytes)}";
-        RemoteEndpointDisplay = string.IsNullOrWhiteSpace(peer.Endpoint) ? "—" : peer.Endpoint;
+        RemoteEndpointDisplay = string.IsNullOrWhiteSpace(peer.Endpoint)
+            ? (string.IsNullOrWhiteSpace(Model.RemoteEndpoint) ? "—" : Model.RemoteEndpoint)
+            : peer.Endpoint;
 
         if (peer.LatestHandshakeUnix <= 0)
         {

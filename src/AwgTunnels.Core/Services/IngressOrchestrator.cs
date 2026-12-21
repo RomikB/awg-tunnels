@@ -21,7 +21,8 @@ public sealed class IngressOrchestrator(
         TransportAddressFamily endpointFamily,
         AppSettings settings,
         IReadOnlyList<Tunnel> existingTunnels,
-        IReadOnlyList<IngressNode> existingNodes)
+        IReadOnlyList<IngressNode> existingNodes,
+        IngressDirection direction = IngressDirection.InboundListener)
     {
         var usedIndices = existingNodes.Select(n => n.SubnetIndex).ToHashSet();
         var usedIfaces = existingNodes
@@ -37,8 +38,12 @@ public sealed class IngressOrchestrator(
             existingNodes.Select(n => n.Ipv4Subnet),
             existingNodes.Select(n => n.Ipv6Subnet));
 
-        var usedPorts = IngressAllocator.GetUsedPortsOnServer(server.Id, existingTunnels, existingNodes);
-        var listenPort = TunnelAllocator.AllocatePort(settings.PortRangeStart, settings.PortRangeEnd, usedPorts);
+        var listenPort = 0;
+        if (direction == IngressDirection.InboundListener)
+        {
+            var usedPorts = IngressAllocator.GetUsedPortsOnServer(server.Id, existingTunnels, existingNodes);
+            listenPort = TunnelAllocator.AllocatePort(settings.PortRangeStart, settings.PortRangeEnd, usedPorts);
+        }
 
         return new IngressNode
         {
@@ -50,7 +55,7 @@ public sealed class IngressOrchestrator(
                 ? AwgObfuscationParams.GenerateRandom(settings.DefaultAwgVersion, settings).ToJson()
                 : null,
             Mtu = protocol == TunnelProtocol.AmneziaWg ? settings.DefaultAwgMtu : null,
-            Direction = IngressDirection.InboundListener,
+            Direction = direction,
             EndpointFamily = endpointFamily,
             ListenPort = listenPort,
             SubnetIndex = subnet.SubnetIndex,
@@ -76,7 +81,8 @@ public sealed class IngressOrchestrator(
             .ToHashSet();
 
         var addresses = IngressAllocator.AllocateClientAddresses(node, usedHosts);
-        var (privateKey, publicKey) = WgKeyGenerator.GenerateKeyPair();
+        var isOutbound = node.Direction == IngressDirection.OutboundInitiator;
+        var (privateKey, publicKey) = isOutbound ? (string.Empty, string.Empty) : WgKeyGenerator.GenerateKeyPair();
 
         return new IngressClient
         {
@@ -89,6 +95,7 @@ public sealed class IngressOrchestrator(
             HostIndex = addresses.HostIndex,
             Ipv4Address = addresses.Ipv4Cidr,
             Ipv6Address = addresses.Ipv6Cidr,
+            KeepaliveSeconds = isOutbound ? 25 : null,
             IsEnabled = true,
             CreatedUtc = DateTimeOffset.UtcNow
         };
@@ -261,12 +268,14 @@ public sealed class IngressOrchestrator(
                 throw new InvalidOperationException(string.Join(" ", validationErrors));
         }
 
+        var isOutbound = node.Direction == IngressDirection.OutboundInitiator;
         var req = new WgIngressSyncRequest
         {
             InterfaceName = node.InterfaceName,
             GatewayIpv4Cidr = node.Ipv4Gateway,
             GatewayIpv6Cidr = node.Ipv6Gateway,
-            ListenPort = node.ListenPort,
+            ListenPort = isOutbound ? 0 : node.ListenPort,
+            IsOutboundInitiator = isOutbound,
             AwgParams = awgParams,
             Peers = peers
         };

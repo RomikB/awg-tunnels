@@ -182,6 +182,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public bool HasSelectedServer => SelectedServer is not null;
     public bool HasSelectedTunnel => SelectedTunnel is not null;
     public bool HasSelectedIngressNode => SelectedIngressNode is not null;
+    public bool CanAddIngressClient =>
+        SelectedIngressNode is not null &&
+        (SelectedIngressNode.Model.Direction != IngressDirection.OutboundInitiator ||
+         !_allIngressClients.Any(c => c.IngressNodeId == SelectedIngressNode.Id));
     public bool ShowTopologyServerDetails => !TopologySelectionIsTunnel && SelectedServer is not null;
     public bool ShowTopologyTunnelDetails => TopologySelectionIsTunnel && SelectedTunnel is not null;
     public bool ShowTopologyEmptyDetails => !ShowTopologyServerDetails && !ShowTopologyTunnelDetails;
@@ -263,6 +267,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     partial void OnSelectedIngressNodeChanged(IngressNodeItemViewModel? value)
     {
         OnPropertyChanged(nameof(HasSelectedIngressNode));
+        OnPropertyChanged(nameof(CanAddIngressClient));
         RefreshSelectedNodeClients();
     }
 
@@ -433,7 +438,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 var server = _allServers.FirstOrDefault(s => s.Id == node.ServerId)?.Model;
                 var total = _allIngressClients.Count(c => c.IngressNodeId == node.Id);
                 var active = _allIngressClients.Count(c => c.IngressNodeId == node.Id && c.IsEnabled);
-                var nodeVm = new IngressNodeItemViewModel(node, server, total, active);
+                var peerEp = _allIngressClients.FirstOrDefault(c => c.IngressNodeId == node.Id)?.RemoteEndpoint;
+                var nodeVm = new IngressNodeItemViewModel(node, server, total, active, peerEp);
                 nodeVm.RouteSummary = FormatRouteSummaryForNode(node.Id);
                 _allIngressNodes.Add(nodeVm);
             }
@@ -798,7 +804,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             StatusBanner = $"[{item.DirectionDisplay}] Пинг IPv4/IPv6...";
             var ping = await _tunnelOrchestrator.PingTunnelAsync(item.Model, serverA, BuildCurrentSettings());
-            item.ApplyPingSummary(ping);
+            var measuredUtc = DateTimeOffset.UtcNow;
+            item.ApplyPingSummary(ping, measuredUtc);
+            await _tunnelRepo.UpdateLastPingAsync(item.Id, item.Model.LastPingV4Ms, item.Model.LastPingV6Ms, measuredUtc);
             if (ping.Ipv4?.Reachable == true || ping.Ipv6?.Reachable == true)
                 UpdateCounts();
             StatusBanner = $"[{item.DirectionDisplay}] RTT: {item.RttDisplay}";
@@ -1481,7 +1489,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var server = _allServers.FirstOrDefault(s => s.Id == updated.ServerId)?.Model;
         var total = reloadedClients.Count;
         var active = reloadedClients.Count(c => c.IsEnabled);
-        item.UpdateFromModel(updated, server, total, active);
+        var peerEp = reloadedClients.FirstOrDefault()?.RemoteEndpoint;
+        item.UpdateFromModel(updated, server, total, active, peerEp);
 
         var markedRoutes = 0;
         if (subnetChanged)
@@ -1637,6 +1646,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private async Task AddIngressClientAsync()
     {
         if (SelectedIngressNode is null || OpenIngressClientEditorAsync is null) return;
+        if (!CanAddIngressClient)
+        {
+            StatusBanner = "Для обратной входной ноды (1-к-1) допускается только один пир.";
+            return;
+        }
         var server = _allServers.FirstOrDefault(s => s.Id == SelectedIngressNode.ServerId)?.Model;
         if (server is null) return;
 
@@ -1837,6 +1851,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var total = _allIngressClients.Count(c => c.IngressNodeId == node.Id);
         var active = _allIngressClients.Count(c => c.IngressNodeId == node.Id && c.IsEnabled);
         node.UpdateClientsCount(total, active);
+        node.UpdateOutboundPeerEndpoint(_allIngressClients.FirstOrDefault(c => c.IngressNodeId == node.Id)?.RemoteEndpoint);
+        OnPropertyChanged(nameof(CanAddIngressClient));
     }
 
     private void MergeIngressIfaces(Guid serverId, IReadOnlyList<WgInterfaceStatus> fetched, bool isAwg)

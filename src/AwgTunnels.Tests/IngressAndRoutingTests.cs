@@ -580,6 +580,116 @@ public sealed class IngressAndRoutingTests : IDisposable
         Assert.Equal(client.PresharedKey, reloadedClient!.PresharedKey);
     }
 
+    [Fact]
+    public async Task TunnelLastPing_PersistsAndFormatsCorrectly()
+    {
+        var s1 = new Server { Slug = "s1", Name = "S1", Ipv4Address = "1.1.1.1" };
+        var s2 = new Server { Slug = "s2", Name = "S2", Ipv4Address = "2.2.2.2" };
+        await _serverRepo.UpsertAsync(s1);
+        await _serverRepo.UpsertAsync(s2);
+
+        var t = new Tunnel
+        {
+            ServerAId = s1.Id,
+            ServerBId = s2.Id,
+            InterfaceA = "wg-s2-4o1",
+            InterfaceB = "wg-s1-4i1",
+            SubnetIndex = 0,
+            Ipv4Subnet = "10.200.0.0/30",
+            Ipv4A = "10.200.0.1/30",
+            Ipv4B = "10.200.0.2/30",
+            Ipv6Subnet = "fd42::/126",
+            Ipv6A = "fd42::1/126",
+            Ipv6B = "fd42::2/126",
+            ListenPort = 51820
+        };
+        await _tunnelRepo.UpsertAsync(t);
+        Assert.Null((await _tunnelRepo.GetByIdAsync(t.Id))!.FormatLastPing());
+
+        var ts = DateTimeOffset.UtcNow;
+        await _tunnelRepo.UpdateLastPingAsync(t.Id, 18.4, null, ts);
+
+        var reloaded = await _tunnelRepo.GetByIdAsync(t.Id);
+        Assert.Equal(18.4, reloaded!.LastPingV4Ms);
+        Assert.Null(reloaded.LastPingV6Ms);
+        Assert.Equal("v4:18.4ms · v6:fail", reloaded.FormatLastPing());
+    }
+
+    [Fact]
+    public async Task OutboundInitiatorIngress_SupportsWgAndAwgWithoutLocalPortAndSendsInitiatorObfuscation()
+    {
+        var s1 = new Server { Slug = "s1", Name = "S1", Ipv4Address = "1.1.1.1", HasWg = true, HasWgQuick = true, HasAwg = true, HasAwgQuick = true };
+        await _serverRepo.UpsertAsync(s1);
+
+        var settings = await _settingsRepo.GetAsync();
+        var fake = new FakeRoutingSshClient();
+        var ingOrch = new IngressOrchestrator(fake, _serverRepo, _ingressRepo, _routeRepo);
+
+        var awgOutbound = IngressOrchestrator.BuildNodeDraft(
+            s1,
+            TunnelProtocol.AmneziaWg,
+            TransportAddressFamily.Ipv4,
+            settings,
+            [],
+            [],
+            IngressDirection.OutboundInitiator);
+
+        Assert.Equal(IngressDirection.OutboundInitiator, awgOutbound.Direction);
+        Assert.Equal(0, awgOutbound.ListenPort);
+        Assert.StartsWith("awg-in-", awgOutbound.InterfaceName);
+
+        var awgParams = AwgObfuscationParams.TryParse(awgOutbound.AwgParamsJson)!;
+        awgParams.Jc = 4;
+        awgParams.Jmin = 40;
+        awgParams.Jmax = 120;
+        awgParams.I1 = AwgObfuscationParams.PresetQuicI1;
+        awgParams.DisableCookies = true;
+        awgOutbound.AwgParamsJson = awgParams.ToJson();
+
+        await ingOrch.SyncNodeAndRecalculateAsync(awgOutbound, s1, settings);
+
+        var peer = IngressOrchestrator.BuildClientDraft(awgOutbound, "ext-srv", []);
+        Assert.Equal(string.Empty, peer.PrivateKey);
+        Assert.Equal(string.Empty, peer.PublicKey);
+        Assert.Equal(25, peer.KeepaliveSeconds);
+
+        var (_, extPub) = WgKeyGenerator.GenerateKeyPair();
+        peer.PublicKey = extPub;
+        peer.RemoteEndpoint = "home.example.com:51820";
+        peer.ExtraAllowedIps = "192.168.10.0/24";
+
+        await ingOrch.SaveClientAndSyncAsync(awgOutbound, peer, s1, settings);
+
+        var syncReq = fake.AwgIngressSyncCalls[^1];
+        Assert.True(syncReq.IsOutboundInitiator);
+        Assert.Equal(0, syncReq.ListenPort);
+
+        var args = SshMasterClient.BuildAwgIngressSyncArgs(syncReq);
+        Assert.Contains("--listen-port 0", args);
+        Assert.Contains("--jc 4", args);
+        Assert.Contains("--jmin 40", args);
+        Assert.Contains("--jmax 120", args);
+        Assert.Contains("--i1 ", args);
+        Assert.DoesNotContain("--disable-cookies", args);
+
+        var payload = SshMasterClient.BuildIngressPeersPayload(syncReq.Peers);
+        Assert.Contains($"endpoint=home.example.com:51820", payload);
+        Assert.Contains("keepalive=25", payload);
+        Assert.Contains("extra_allowed=192.168.10.0/24", payload);
+
+        Assert.Throws<InvalidOperationException>(() => ClientConfigBuilder.Build(awgOutbound, peer, s1));
+
+        // Endpoint and extra_allowed validators
+        Assert.True(IngressAllocator.IsValidRemoteEndpoint("1.2.3.4:51820"));
+        Assert.True(IngressAllocator.IsValidRemoteEndpoint("[2001:db8::1]:51820"));
+        Assert.True(IngressAllocator.IsValidRemoteEndpoint("vpn.example.com:51820"));
+        Assert.False(IngressAllocator.IsValidRemoteEndpoint("1.2.3.4:99999"));
+        Assert.False(IngressAllocator.IsValidRemoteEndpoint("1.2.3.4 :51820"));
+        Assert.True(IngressAllocator.IsValidExtraAllowedIps("192.168.1.0/24, 10.50.0.0/16", out var norm));
+        Assert.Equal("192.168.1.0/24,10.50.0.0/16", norm);
+        Assert.False(IngressAllocator.IsValidExtraAllowedIps("not-a-cidr", out _));
+    }
+
     private sealed class FakeRoutingSshClient : ISshMasterClient
     {
         public event Action<CommandLogEntry>? CommandLogged { add { } remove { } }

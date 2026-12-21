@@ -17,7 +17,7 @@
         <TextBlock Text="{Binding ValidationMessage}" Foreground="{DynamicResource StatusErrorBrush}" TextWrapping="Wrap" FontSize="12" />
       </Border>
       <Grid ColumnDefinitions="*,Auto,Auto">
-        <TextBlock Grid.Column="0" Text="Приватный ключ остаётся только локально (на сервер идёт только PublicKey)."
+        <TextBlock Grid.Column="0" Text="{Binding FooterHintText}"
                    FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" VerticalAlignment="Center" Margin="0,0,8,0" TextWrapping="Wrap" />
         <Button Grid.Column="1" Content="Отмена" Margin="0,0,8,0" Command="{Binding CancelCommand}" />
         <Button Grid.Column="2" Content="{Binding SaveButtonText}" Classes="accent" Command="{Binding SaveCommand}" IsEnabled="{Binding !IsSaving}" />
@@ -29,9 +29,26 @@
       <StackPanel Spacing="12" Margin="0,0,6,0">
         <TextBlock Text="{Binding NodeHeader}" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" FontFamily="Consolas,Menlo,monospace" />
 
-        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
-          <TextBlock Grid.Row="0" Grid.Column="0" Text="Имя устройства *" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name}" Watermark="Например: phone, laptop, tablet" Margin="0,0,0,8" />
+        <Border Classes="card" IsVisible="{Binding IsOutbound}" Background="{DynamicResource SurfaceBannerBrush}">
+          <StackPanel Spacing="6">
+            <TextBlock Text="Наш сервер (скопируйте PublicKey на внешний сервер)" FontWeight="SemiBold" FontSize="12" />
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBox Grid.Column="0" Text="{Binding ServerPublicKeyDisplay}" IsReadOnly="True"
+                       FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,6,0" />
+              <Button Grid.Column="1" Content="Копировать" Command="{Binding CopyServerPublicKeyCommand}"
+                      IsEnabled="{Binding HasServerPublicKey}" />
+            </Grid>
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Grid.Column="0" Text="{Binding ServerGatewayDisplay, StringFormat='Шлюз нашего сервера: {0}'}"
+                         FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" FontFamily="Consolas,Menlo,monospace" />
+              <TextBlock Grid.Column="1" Text="{Binding CopyStatusText}" FontSize="10" Foreground="{DynamicResource StatusSuccessBrush}" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding NameLabel}" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Name}" Watermark="Например: phone, laptop, home-router" Margin="0,0,0,8" />
 
           <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 /32" VerticalAlignment="Center" Margin="0,0,10,8" />
           <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Ipv4Address}" Watermark="Например: 10.210.1.2/32" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
@@ -39,10 +56,13 @@
           <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 /128" VerticalAlignment="Center" Margin="0,0,10,8" />
           <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6Address}" Watermark="Например: fdXX::2/128" FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="3" Grid.Column="0" Text="PublicKey" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="{Binding PublicKeyLabel}" VerticalAlignment="Center" Margin="0,0,10,8" />
           <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-            <TextBox Grid.Column="0" Text="{Binding PublicKey}" IsReadOnly="True" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,8,0" />
+            <TextBox Grid.Column="0" Text="{Binding PublicKey}" IsReadOnly="{Binding IsInbound}"
+                     Watermark="{Binding PublicKeyWatermark}"
+                     FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,8,0" />
             <Button Grid.Column="1" Content="Перегенерировать" Command="{Binding RegenerateKeysCommand}"
+                    IsVisible="{Binding IsInbound}"
                     ToolTip.Tip="Создать новую пару X25519 ключей (старый конфиг устройства перестанет работать)" />
           </Grid>
 
@@ -55,14 +75,28 @@
                     ToolTip.Tip="Удалить PresharedKey" />
           </Grid>
 
-          <TextBlock Grid.Row="5" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="5" Grid.Column="0" Text="Endpoint пира *" VerticalAlignment="Center" Margin="0,0,10,8" IsVisible="{Binding IsOutbound}" />
+          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding RemoteEndpoint}" IsVisible="{Binding IsOutbound}"
+                   Watermark="1.2.3.4:51820 или home.example.com:51820"
+                   FontFamily="Consolas,Menlo,monospace" FontSize="12" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="6" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
-          <CheckBox Grid.Row="6" Grid.Column="1" Content="Устройство включено (добавлено на сервер)" IsChecked="{Binding IsEnabled}" />
+          <TextBlock Grid.Row="6" Grid.Column="0" Text="Keepalive (сек)" VerticalAlignment="Center" Margin="0,0,10,8" IsVisible="{Binding IsOutbound}" />
+          <NumericUpDown Grid.Row="6" Grid.Column="1" Value="{Binding KeepaliveSeconds}" IsVisible="{Binding IsOutbound}"
+                         Minimum="0" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" HorizontalAlignment="Left" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="7" Grid.Column="0" Text="Extra AllowedIPs" VerticalAlignment="Center" Margin="0,0,10,8" IsVisible="{Binding IsOutbound}" />
+          <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding ExtraAllowedIps}" IsVisible="{Binding IsOutbound}"
+                   Watermark="Опционально, через запятую (напр. 192.168.1.0/24)"
+                   FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="8" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="9" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <CheckBox Grid.Row="9" Grid.Column="1" Content="Устройство включено (добавлено на сервер)" IsChecked="{Binding IsEnabled}" />
         </Grid>
 
-        <Border Classes="card" IsVisible="{Binding IsAmneziaWg}" Background="{DynamicResource SurfaceBannerBrush}">
+        <Border Classes="card" IsVisible="{Binding ShowClientAwgOverrides}" Background="{DynamicResource SurfaceBannerBrush}">
           <StackPanel Spacing="8">
             <Grid ColumnDefinitions="*,Auto">
               <CheckBox Grid.Column="0" Content="Переопределить клиентские параметры AWG для этого устройства"

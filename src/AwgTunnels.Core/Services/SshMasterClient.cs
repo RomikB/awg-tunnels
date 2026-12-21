@@ -202,12 +202,19 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         var peersText = BuildIngressPeersPayload(request.Peers);
         var peersB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(peersText));
 
-        // Do not send client-only Jc/Jmin/Jmax or I1..I5 to inbound ingress server nodes.
+        // For inbound hubs, do not send client-only Jc/Jmin/Jmax or I1..I5 to the server.
+        // For OutboundInitiator (reverse 1-to-1), our server initiates the handshake, so send them and omit server-only DisableCookies.
         var args = new StringBuilder("awg ingress-sync");
         args.Append(" --iface ").Append(ShellQuote(request.InterfaceName));
         args.Append(" --ipv4 ").Append(ShellQuote(request.GatewayIpv4Cidr));
         args.Append(" --ipv6 ").Append(ShellQuote(request.GatewayIpv6Cidr));
         args.Append(" --listen-port ").Append(request.ListenPort);
+        if (request.IsOutboundInitiator && awg.Jc > 0)
+        {
+            args.Append(" --jc ").Append(awg.Jc);
+            args.Append(" --jmin ").Append(awg.Jmin);
+            args.Append(" --jmax ").Append(awg.Jmax);
+        }
         args.Append(" --s1 ").Append(awg.S1);
         args.Append(" --s2 ").Append(awg.S2);
         args.Append(" --s3 ").Append(awg.S3);
@@ -222,10 +229,18 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
                 args.Append(" --header-protection-key ").Append(ShellQuote(awg.HeaderProtectionKey.Trim()));
             if (awg.RandomTrailers)
                 args.Append(" --random-trailers on");
-            if (awg.DisableCookies)
+            if (!request.IsOutboundInitiator && awg.DisableCookies)
                 args.Append(" --disable-cookies on");
             if (!string.IsNullOrWhiteSpace(awg.ContentPaddingAddition))
                 args.Append(" --content-padding-addition ").Append(ShellQuote(awg.ContentPaddingAddition.Trim()));
+        }
+        if (request.IsOutboundInitiator)
+        {
+            if (!string.IsNullOrWhiteSpace(awg.I1)) args.Append(" --i1 ").Append(ShellQuote(awg.I1.Trim()));
+            if (!string.IsNullOrWhiteSpace(awg.I2)) args.Append(" --i2 ").Append(ShellQuote(awg.I2.Trim()));
+            if (!string.IsNullOrWhiteSpace(awg.I3)) args.Append(" --i3 ").Append(ShellQuote(awg.I3.Trim()));
+            if (!string.IsNullOrWhiteSpace(awg.I4)) args.Append(" --i4 ").Append(ShellQuote(awg.I4.Trim()));
+            if (!string.IsNullOrWhiteSpace(awg.I5)) args.Append(" --i5 ").Append(ShellQuote(awg.I5.Trim()));
         }
         if (!string.IsNullOrEmpty(peersB64))
             args.Append(" --peers-b64 ").Append(ShellQuote(peersB64));

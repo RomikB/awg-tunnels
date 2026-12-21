@@ -383,6 +383,67 @@ public static class IngressAllocator
         return result;
     }
 
+    public static bool IsValidRemoteEndpoint(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var ep = raw.Trim();
+        if (ep.Any(char.IsWhiteSpace))
+            return false;
+
+        string hostPart;
+        string portPart;
+        if (ep.StartsWith('['))
+        {
+            var close = ep.IndexOf("]:", StringComparison.Ordinal);
+            if (close < 2)
+                return false;
+            hostPart = ep[1..close];
+            portPart = ep[(close + 2)..];
+            if (!IPAddress.TryParse(hostPart, out var ip6) || ip6.AddressFamily != AddressFamily.InterNetworkV6)
+                return false;
+        }
+        else
+        {
+            var colon = ep.LastIndexOf(':');
+            if (colon <= 0 || colon == ep.Length - 1)
+                return false;
+            hostPart = ep[..colon];
+            portPart = ep[(colon + 1)..];
+            if (hostPart.Contains(':'))
+                return false;
+            var isIpv4 = IPAddress.TryParse(hostPart, out var ip4) && ip4.AddressFamily == AddressFamily.InterNetwork;
+            var isDomain = !isIpv4 && Uri.CheckHostName(hostPart) == UriHostNameType.Dns;
+            if (!isIpv4 && !isDomain)
+                return false;
+        }
+
+        return int.TryParse(portPart, out var port) && port is >= 1 and <= 65535;
+    }
+
+    public static bool IsValidExtraAllowedIps(string? raw, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw))
+            return true;
+
+        var parts = raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var valid = new List<string>(parts.Length);
+        foreach (var part in parts)
+        {
+            if (part.Any(char.IsWhiteSpace))
+                return false;
+            if (!TunnelAllocator.TryParseCidr(part, AddressFamily.InterNetwork, out _, out _) &&
+                !TunnelAllocator.TryParseCidr(part, AddressFamily.InterNetworkV6, out _, out _))
+                return false;
+            valid.Add(part);
+        }
+
+        normalized = string.Join(",", valid);
+        return true;
+    }
+
     public static HashSet<int> GetUsedPortsOnServer(
         Guid serverId,
         IReadOnlyList<Tunnel> tunnels,

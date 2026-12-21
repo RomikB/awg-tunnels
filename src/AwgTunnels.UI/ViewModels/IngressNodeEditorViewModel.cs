@@ -25,6 +25,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
 
     [ObservableProperty] private Server? _selectedServer;
     [ObservableProperty] private int _protocolIndex; // 0: WireGuard, 1: AmneziaWG
+    [ObservableProperty] private int _directionIndex; // 0: InboundListener (Hub), 1: OutboundInitiator (1-to-1)
     [ObservableProperty] private string _interfaceName = string.Empty;
     [ObservableProperty] private int _endpointFamilyIndex; // 0: IPv4, 1: IPv6, 2: Domain
     [ObservableProperty] private int _listenPort = 51850;
@@ -63,6 +64,14 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
 
     public bool IsAmneziaWg => ProtocolIndex == 1;
     public bool IsAwg31 => IsAmneziaWg && AwgVersionIndex == 0;
+    public bool IsOutbound => DirectionIndex == 1;
+    public bool IsInbound => DirectionIndex == 0;
+    public string AwgJunkSectionHeader => IsOutbound
+        ? "Параметры инициатора (отправляются на наш сервер)"
+        : "Шаблон для клиентов (в .conf / QR, на сервер не отправляется)";
+    public string AwgJunkSectionHint => IsOutbound
+        ? "Jc = 0 отключает junk-пакеты. DisableCookies не используется на стороне инициатора."
+        : "Можно переопределить индивидуально в настройках каждого устройства. Jc = 0 отключает junk-пакеты.";
     public bool HasValidationMessage => !string.IsNullOrWhiteSpace(ValidationMessage);
     public event Action<IngressNode?>? CloseRequested;
 
@@ -88,6 +97,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             _draft = editingNode.Clone();
             SelectedServer = AvailableServers.FirstOrDefault(s => s.Id == editingNode.ServerId);
             ProtocolIndex = editingNode.Protocol == TunnelProtocol.AmneziaWg ? 1 : 0;
+            DirectionIndex = editingNode.Direction == IngressDirection.OutboundInitiator ? 1 : 0;
             InterfaceName = editingNode.InterfaceName;
             EndpointFamilyIndex = (int)editingNode.EndpointFamily;
             ListenPort = editingNode.ListenPort;
@@ -153,6 +163,25 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
         }
     }
 
+    partial void OnDirectionIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsOutbound));
+        OnPropertyChanged(nameof(IsInbound));
+        OnPropertyChanged(nameof(AwgJunkSectionHeader));
+        OnPropertyChanged(nameof(AwgJunkSectionHint));
+        if (IsNew && SelectedServer is not null)
+        {
+            if (IsOutbound)
+                ListenPort = 0;
+            else if (ListenPort <= 0)
+            {
+                var used = IngressAllocator.GetUsedPortsOnServer(SelectedServer.Id, _existingTunnels, _existingNodes);
+                ListenPort = TunnelAllocator.AllocatePort(_settings.PortRangeStart, _settings.PortRangeEnd, used);
+            }
+            UpdateEndpointPreview();
+        }
+    }
+
     partial void OnAwgVersionIndexChanged(int value)
     {
         OnPropertyChanged(nameof(IsAwg31));
@@ -161,6 +190,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     }
 
     private TunnelProtocol CurrentProtocol => ProtocolIndex == 1 ? TunnelProtocol.AmneziaWg : TunnelProtocol.WireGuard;
+    private IngressDirection CurrentDirection => DirectionIndex == 1 ? IngressDirection.OutboundInitiator : IngressDirection.InboundListener;
     private AwgVersion CurrentAwgVersion => AwgVersionIndex == 1 ? AwgVersion.V2_0 : AwgVersion.V3_1;
 
     partial void OnSelectedServerChanged(Server? value)
@@ -199,7 +229,8 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
                 CurrentEndpointFamily,
                 _settings,
                 _existingTunnels,
-                _existingNodes);
+                _existingNodes,
+                CurrentDirection);
 
             InterfaceName = _draft.InterfaceName;
             ListenPort = _draft.ListenPort;
@@ -321,7 +352,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             return;
         }
 
-        if (ListenPort is < 1 or > 65535)
+        if (!IsOutbound && ListenPort is < 1 or > 65535)
         {
             ValidationMessage = "Порт должен быть в диапазоне 1–65535.";
             return;
@@ -338,7 +369,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             mtu = parsedMtu;
         }
 
-        if (TunnelOrchestrator.ResolveOuterHost(SelectedServer, CurrentEndpointFamily) is null)
+        if (!IsOutbound && TunnelOrchestrator.ResolveOuterHost(SelectedServer, CurrentEndpointFamily) is null)
         {
             ValidationMessage = $"У сервера '{SelectedServer.Slug}' не задан {TunnelOrchestrator.GetTransportDisplayName(CurrentEndpointFamily)}.";
             return;
@@ -394,7 +425,7 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
                     ? (string.IsNullOrWhiteSpace(AwgHeaderProtectionKey) ? null : AwgHeaderProtectionKey.Trim())
                     : null,
                 RandomTrailers = CurrentAwgVersion == AwgVersion.V3_1 && AwgRandomTrailers,
-                DisableCookies = CurrentAwgVersion == AwgVersion.V3_1 && AwgDisableCookies,
+                DisableCookies = !IsOutbound && CurrentAwgVersion == AwgVersion.V3_1 && AwgDisableCookies,
                 ContentPaddingAddition = CurrentAwgVersion == AwgVersion.V3_1 && !string.IsNullOrWhiteSpace(AwgContentPaddingAddition)
                     ? AwgContentPaddingAddition.Trim()
                     : null,
@@ -411,9 +442,10 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
 
         _draft.InterfaceName = iface;
         _draft.Protocol = CurrentProtocol;
+        _draft.Direction = CurrentDirection;
         _draft.AwgParamsJson = awgParamsJson;
         _draft.EndpointFamily = CurrentEndpointFamily;
-        _draft.ListenPort = ListenPort;
+        _draft.ListenPort = IsOutbound ? 0 : ListenPort;
         _draft.Ipv4Subnet = normV4Subnet;
         _draft.Ipv4Gateway = normV4Gateway;
         _draft.Ipv6Subnet = normV6Subnet;

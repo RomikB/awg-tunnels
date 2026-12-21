@@ -57,7 +57,7 @@ SQLite БД: `%LOCALAPPDATA%\AwgTunnels\awg-tunnels.db` (Windows) или `LocalA
 - Создание туннеля транзакционное: сначала слушатель, затем инициатор (с откатом при ошибке).
 
 ### Ingress и маршрутизация (Вариант 2Б)
-- Имя входного интерфейса: `<proto>-in-<N>` (`wg-in-1`, `awg-in-1`, ≤ 15 символов).
+- Имя входного интерфейса: `<proto>-in-<N>` (`wg-in-1`, `awg-in-1`, ≤ 15 символов). Поддерживаются входящие hub-узлы (`InboundListener`) и обратные 1-к-1 узлы (`OutboundInitiator`, `ListenPort = 0`, 1 пир с внешним `PublicKey` и `RemoteEndpoint`; для AWG на сервер передаются `Jc/Jmin/Jmax` и `I1..I5`, без `DisableCookies`).
 - Пулы не пересекаются с туннелями: IPv4 `/24` из `IngressIpv4PoolCidr` (`10.210.0.0/16`, шлюз `.1/24`, клиенты `.2..254/32`), IPv6 `/64` из отдельного пула `IngressIpv6PoolPrefix` (`/56`, начиная с `:01::/64`). Подсети/шлюзы узлов и адреса клиентов редактируются вручную; при смене подсети узла адреса клиентов пересчитываются сразу, а связанные маршруты помечаются `last_applied_utc = NULL` к перезаливке.
 - Приватные X25519-ключи клиентов генерируются локально (`WgKeyGenerator`) и **не отправляются** на сервер.
 - **AmneziaWG (`2.0` и `3.1` по умолчанию; `1.0` не поддерживается):**
@@ -87,5 +87,4 @@ dotnet run --project src/AwgTunnels.UI/AwgTunnels.UI.csproj
 
 ## Бэклог (несрочные доработки)
 - **Межсерверные туннели AmneziaWG (`awg`)** — добавить `awg create` (`--transit`, AWG 2.0/3.1) и `awg set-transit` в `awg-master.sh`, параметры обфускации и переключатель протокола в `TunnelEditorWindow`.
-- **«Обратные» входные ноды (`OutboundInitiator`)** — поля `IngressNode.Direction`, `IngressClient.RemoteEndpoint`, `KeepaliveSeconds`, `ExtraAllowedIps` уже заложены.
 - **Условные маршруты (Policy / Split Routing)** — в `route_chains` заложено `is_default` для будущих правил (`dst CIDR`, `/32`, порты/`fwmark`, DNS `nftset`).

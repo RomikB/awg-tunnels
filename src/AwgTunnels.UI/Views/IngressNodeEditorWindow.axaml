@@ -30,7 +30,7 @@
       <StackPanel Spacing="12" Margin="0,0,8,0">
         <TextBlock Text="Параметры входного узла (dual-stack IPv4 + IPv6)" FontWeight="SemiBold" FontSize="14" />
 
-        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+        <Grid ColumnDefinitions="150,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
           <TextBlock Grid.Row="0" Grid.Column="0" Text="Сервер" VerticalAlignment="Center" Margin="0,0,10,8" />
           <ComboBox Grid.Row="0" Grid.Column="1"
                     ItemsSource="{Binding AvailableServers}"
@@ -55,40 +55,50 @@
             <ComboBoxItem Content="AmneziaWG (awg-in-N, с обфускацией)" />
           </ComboBox>
 
-          <TextBlock Grid.Row="2" Grid.Column="0" Text="Имя интерфейса" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding InterfaceName}" MaxLength="15"
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="Режим" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="2" Grid.Column="1"
+                    SelectedIndex="{Binding DirectionIndex}"
+                    IsEnabled="{Binding CanSelectServer}"
+                    HorizontalAlignment="Stretch"
+                    Margin="0,0,0,8">
+            <ComboBoxItem Content="Входящий (Hub — клиенты подключаются к нам)" />
+            <ComboBoxItem Content="Обратный (1-к-1 — наш сервер подключается к внешнему)" />
+          </ComboBox>
+
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="Имя интерфейса" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding InterfaceName}" MaxLength="15"
                    IsEnabled="{Binding CanSelectServer}"
                    FontFamily="Consolas,Menlo,monospace" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="3" Grid.Column="0" Text="Внешний Endpoint" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <ComboBox Grid.Row="3" Grid.Column="1" SelectedIndex="{Binding EndpointFamilyIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="Внешний Endpoint" VerticalAlignment="Center" Margin="0,0,10,8" IsVisible="{Binding IsInbound}" />
+          <ComboBox Grid.Row="4" Grid.Column="1" SelectedIndex="{Binding EndpointFamilyIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8" IsVisible="{Binding IsInbound}">
             <ComboBoxItem Content="IPv4 (адрес сервера)" />
             <ComboBoxItem Content="IPv6 (адрес сервера)" />
             <ComboBoxItem Content="Домен (доменное имя сервера)" />
           </ComboBox>
 
-          <TextBlock Grid.Row="4" Grid.Column="0" Text="UDP ListenPort" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+          <TextBlock Grid.Row="5" Grid.Column="0" Text="UDP ListenPort" VerticalAlignment="Center" Margin="0,0,10,8" IsVisible="{Binding IsInbound}" />
+          <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8" IsVisible="{Binding IsInbound}">
             <NumericUpDown Value="{Binding ListenPort}" Minimum="1" Maximum="65535" FormatString="0" ShowButtonSpinner="False" Width="110" />
             <Button Content="Случайный"
                     ToolTip.Tip="Выбрать случайный свободный порт с учётом туннелей и входных узлов"
                     Command="{Binding RandomizePortCommand}" />
           </StackPanel>
 
-          <TextBlock Grid.Row="5" Grid.Column="0" Text="DNS (IPv4 / IPv6)" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <Grid Grid.Row="5" Grid.Column="1" ColumnDefinitions="*,8,*" Margin="0,0,0,8">
+          <TextBlock Grid.Row="6" Grid.Column="0" Text="DNS (IPv4 / IPv6)" VerticalAlignment="Center" Margin="0,0,10,8" IsVisible="{Binding IsInbound}" />
+          <Grid Grid.Row="6" Grid.Column="1" ColumnDefinitions="*,8,*" Margin="0,0,0,8" IsVisible="{Binding IsInbound}">
             <TextBox Grid.Column="0" Text="{Binding DnsV4}" Watermark="1.1.1.1" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
             <TextBox Grid.Column="2" Text="{Binding DnsV6}" Watermark="2606:4700:4700::1111" FontFamily="Consolas,Menlo,monospace" FontSize="12" />
           </Grid>
 
-          <TextBlock Grid.Row="6" Grid.Column="0" Text="MTU (опционально)" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="6" Grid.Column="1" Text="{Binding MtuText}" Watermark="авто (например, 1380 или 1420)" Width="220" HorizontalAlignment="Left" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="7" Grid.Column="0" Text="MTU (опционально)" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding MtuText}" Watermark="авто (например, 1380 или 1420)" Width="220" HorizontalAlignment="Left" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="7" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="7" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="8" Grid.Column="0" Text="Комментарий" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="8" Grid.Column="1" Text="{Binding Comment}" Watermark="Опционально" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="8" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
-          <WrapPanel Grid.Row="8" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Grid.Row="9" Grid.Column="0" Text="Состояние" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <WrapPanel Grid.Row="9" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
             <CheckBox Content="Входной узел включён" IsChecked="{Binding IsEnabled}" Margin="0,0,18,0" />
             <CheckBox Content="Генерировать PresharedKey (PSK) для новых устройств" IsChecked="{Binding UsePresharedKeys}" />
           </WrapPanel>
@@ -146,7 +156,7 @@
 
                 <WrapPanel Orientation="Horizontal">
                   <CheckBox Content="RandomTrailers (сервер + клиенты)" IsChecked="{Binding AwgRandomTrailers}" Margin="0,0,16,0" FontSize="11" />
-                  <CheckBox Content="DisableCookies (защита сервера)" IsChecked="{Binding AwgDisableCookies}" FontSize="11" />
+                  <CheckBox Content="DisableCookies (защита сервера)" IsChecked="{Binding AwgDisableCookies}" FontSize="11" IsVisible="{Binding IsInbound}" />
                 </WrapPanel>
 
                 <Grid ColumnDefinitions="175,*">
@@ -159,7 +169,7 @@
             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
 
             <StackPanel Spacing="6">
-              <TextBlock Text="Шаблон для клиентов (в .conf / QR, на сервер не отправляется)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
+              <TextBlock Text="{Binding AwgJunkSectionHeader}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMutedBrush}" />
 
               <Grid ColumnDefinitions="Auto,*,Auto,*,Auto,*" RowDefinitions="Auto">
                 <TextBlock Grid.Column="0" Text="Jc:" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -180,7 +190,7 @@
                 <TextBox Text="{Binding AwgI1}" Watermark="Пусто или шаблон CPS, например &lt;b 0x...&gt;" FontFamily="Consolas,Menlo,monospace" FontSize="11" />
               </StackPanel>
 
-              <TextBlock Text="Можно переопределить индивидуально в настройках каждого устройства. Jc = 0 отключает junk-пакеты."
+              <TextBlock Text="{Binding AwgJunkSectionHint}"
                          FontSize="10" Foreground="{DynamicResource TextSubtleBrush}" TextWrapping="Wrap" />
             </StackPanel>
           </StackPanel>
@@ -201,8 +211,8 @@
               <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6Subnet}" Watermark="fdXX:...:01::/64" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
               <TextBox Grid.Row="2" Grid.Column="3" Text="{Binding Ipv6Gateway}" Watermark="fdXX:...:01::1/64" FontFamily="Consolas,Menlo,monospace" FontSize="11" Margin="0,0,0,6" />
 
-              <TextBlock Grid.Row="3" Grid.Column="0" Text="Endpoint:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,0" />
-              <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding EndpointPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" />
+              <TextBlock Grid.Row="3" Grid.Column="0" Text="Endpoint:" Foreground="{DynamicResource TextMutedBrush}" Margin="0,0,8,0" IsVisible="{Binding IsInbound}" />
+              <TextBlock Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding EndpointPreview}" FontFamily="Consolas,Menlo,monospace" FontSize="11" TextWrapping="Wrap" IsVisible="{Binding IsInbound}" />
             </Grid>
             <TextBlock Text="При изменении подсети адреса всех устройств узла пересчитываются сразу, а связанные маршруты помечаются к перезаливке."
                        IsVisible="{Binding !IsNew}"

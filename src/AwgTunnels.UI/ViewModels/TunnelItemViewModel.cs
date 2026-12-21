@@ -84,6 +84,7 @@ public sealed partial class TunnelItemViewModel : ObservableObject
         Model = model;
         ServerASlug = serverASlug;
         ServerBSlug = serverBSlug;
+        RttDisplay = model.FormatLastPing() ?? "—";
     }
 
     public void UpdateServerSlugs(string slugA, string slugB)
@@ -139,15 +140,16 @@ public sealed partial class TunnelItemViewModel : ObservableObject
         State = ageSec <= 180 ? TunnelLiveState.Up : TunnelLiveState.Stale;
     }
 
-    public void ApplyPingSummary(TunnelPingSummary ping)
+    public void ApplyPingSummary(TunnelPingSummary ping, DateTimeOffset? measuredUtc = null)
     {
-        var v4 = ping.Ipv4?.Reachable == true && ping.Ipv4.AvgRttMs.HasValue
-            ? $"{ping.Ipv4.AvgRttMs.Value:0.#}ms"
-            : "fail";
-        var v6 = ping.Ipv6?.Reachable == true && ping.Ipv6.AvgRttMs.HasValue
-            ? $"{ping.Ipv6.AvgRttMs.Value:0.#}ms"
-            : "fail";
-        RttDisplay = $"v4:{v4} · v6:{v6}";
+        Model.LastPingV4Ms = ping.Ipv4?.Reachable == true && ping.Ipv4.AvgRttMs.HasValue
+            ? ping.Ipv4.AvgRttMs.Value
+            : null;
+        Model.LastPingV6Ms = ping.Ipv6?.Reachable == true && ping.Ipv6.AvgRttMs.HasValue
+            ? ping.Ipv6.AvgRttMs.Value
+            : null;
+        Model.LastPingUtc = measuredUtc ?? DateTimeOffset.UtcNow;
+        RttDisplay = Model.FormatLastPing() ?? "—";
     }
 
     public void ApplyLatestBenchmark(BenchmarkRun? run)

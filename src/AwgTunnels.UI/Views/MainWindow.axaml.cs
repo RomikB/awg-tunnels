@@ -90,7 +90,7 @@ public partial class MainWindow : Window
         IngressClient? editingClient)
     {
         if (DataContext is not MainWindowViewModel mainVm) return null;
-        var editorVm = new IngressClientEditorViewModel(node, server, existingClients, settings, mainVm.IngressOrchestrator, editingClient);
+        var editorVm = new IngressClientEditorViewModel(node, server, existingClients, settings, mainVm.IngressOrchestrator, editingClient, mainVm.CopyToClipboardAsync);
         var dialog = new IngressClientEditorWindow { DataContext = editorVm };
         return await dialog.ShowDialog<IngressClient?>(this);
     }

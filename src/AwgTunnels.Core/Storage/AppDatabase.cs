@@ -91,6 +91,9 @@ public sealed class AppDatabase
                 ipv6_b TEXT NOT NULL,
                 listen_port INTEGER NOT NULL DEFAULT 0,
                 is_transit INTEGER NOT NULL DEFAULT 0,
+                last_ping_v4_ms REAL NULL,
+                last_ping_v6_ms REAL NULL,
+                last_ping_utc TEXT NULL,
                 comment TEXT NULL,
                 created_utc TEXT NOT NULL,
                 FOREIGN KEY (server_a_id) REFERENCES servers(id) ON DELETE CASCADE,
@@ -195,6 +198,9 @@ public sealed class AppDatabase
         await EnsureColumnExistsAsync(conn, "servers", "has_awg_quick", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "servers", "has_nft", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "is_transit", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_v4_ms", "REAL NULL", ct);
+        await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_v6_ms", "REAL NULL", ct);
+        await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_utc", "TEXT NULL", ct);
         await EnsureColumnExistsAsync(conn, "ingress_nodes", "use_preshared_keys", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "ingress_clients", "preshared_key", "TEXT NULL", ct);
         await EnsureColumnExistsAsync(conn, "ingress_clients", "awg_client_overrides_json", "TEXT NULL", ct);

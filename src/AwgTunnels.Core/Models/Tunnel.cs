@@ -19,6 +19,9 @@ public sealed class Tunnel
     public string Ipv6B { get; set; } = string.Empty;
     public int ListenPort { get; set; }
     public bool IsTransit { get; set; }
+    public double? LastPingV4Ms { get; set; }
+    public double? LastPingV6Ms { get; set; }
+    public DateTimeOffset? LastPingUtc { get; set; }
     public string? Comment { get; set; }
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
 
@@ -46,9 +49,26 @@ public sealed class Tunnel
         Ipv6B = Ipv6B,
         ListenPort = ListenPort,
         IsTransit = IsTransit,
+        LastPingV4Ms = LastPingV4Ms,
+        LastPingV6Ms = LastPingV6Ms,
+        LastPingUtc = LastPingUtc,
         Comment = Comment,
         CreatedUtc = CreatedUtc
     };
+
+    public string? FormatLastPing()
+    {
+        if (!LastPingUtc.HasValue && !LastPingV4Ms.HasValue && !LastPingV6Ms.HasValue)
+            return null;
+
+        var v4 = LastPingV4Ms.HasValue
+            ? $"{LastPingV4Ms.Value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}ms"
+            : "fail";
+        var v6 = LastPingV6Ms.HasValue
+            ? $"{LastPingV6Ms.Value.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}ms"
+            : "fail";
+        return $"v4:{v4} · v6:{v6}";
+    }
 
     public static string StripCidr(string cidr)
     {

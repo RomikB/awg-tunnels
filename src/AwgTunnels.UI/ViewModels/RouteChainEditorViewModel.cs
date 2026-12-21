@@ -196,12 +196,13 @@ public sealed partial class RouteChainEditorViewModel : ObservableObject
             var fromSlug = _serversById.TryGetValue(currentServerId, out var fs) ? fs.Slug : "?";
             var toSlug = _serversById.TryGetValue(nextServerId, out var ts) ? ts.Slug : "?";
             var fromIface = RoutingPlanner.GetInterfaceOnServer(t, currentServerId);
-            var transitTag = t.IsTransit ? " [transit]" : string.Empty;
+            var pingText = t.FormatLastPing();
+            var pingTag = pingText is not null ? $"  [{pingText}]" : string.Empty;
             AvailableNextHops.Add(new NextHopOption(
                 t,
                 currentServerId,
                 nextServerId,
-                $"{fromSlug} → {toSlug}  ({fromIface} · {t.Ipv4Subnet}){transitTag}"));
+                $"{fromSlug} → {toSlug}  ({fromIface} · {t.Ipv4Subnet}){pingTag}"));
         }
 
         SelectedNextHop = AvailableNextHops.FirstOrDefault();

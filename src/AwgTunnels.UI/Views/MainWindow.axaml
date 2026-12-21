@@ -687,8 +687,8 @@
               </DataGridTemplateColumn>
               <DataGridTextColumn Header="Сервер" Binding="{Binding ServerSlug}" Width="74" />
               <DataGridTextColumn Header="Интерфейс" Binding="{Binding InterfaceName}" Width="100" />
-              <DataGridTextColumn Header="Тип" Binding="{Binding ProtocolDisplay}" Width="56" />
-              <DataGridTextColumn Header="Порт" Binding="{Binding ListenPort}" Width="70" />
+              <DataGridTextColumn Header="Тип" Binding="{Binding ProtocolDisplay}" Width="72" />
+              <DataGridTextColumn Header="Порт" Binding="{Binding PortDisplay}" Width="66" />
               <DataGridTextColumn Header="Endpoint" Binding="{Binding ServerEndpointDisplay}" Width="165" MinWidth="120" />
               <DataGridTextColumn Header="Подсети (v4 · v6)" Binding="{Binding SubnetsDisplay}" Width="*" MinWidth="180" />
               <DataGridTextColumn Header="Устройства" Binding="{Binding ClientsCountDisplay}" Width="88" />
@@ -721,7 +721,7 @@
                        TextTrimming="CharacterEllipsis" FontFamily="Consolas,Menlo,monospace" />
             <Button Grid.Column="2" Content="+ Устройство" Classes="accent"
                     Command="{Binding AddIngressClientCommand}"
-                    IsEnabled="{Binding HasSelectedIngressNode}" />
+                    IsEnabled="{Binding CanAddIngressClient}" />
           </Grid>
 
           <!-- Clients DataGrid -->
@@ -776,9 +776,11 @@
                   <DataTemplate x:CompileBindings="False">
                     <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0">
                       <Button Classes="icon-action" Content="QR" FontWeight="SemiBold" ToolTip.Tip="Показать QR-код и сохранить .conf"
-                              Command="{Binding $parent[DataGrid].DataContext.ShowIngressClientQrCommand}" CommandParameter="{Binding}" />
+                              Command="{Binding $parent[DataGrid].DataContext.ShowIngressClientQrCommand}" CommandParameter="{Binding}"
+                              IsEnabled="{Binding CanExportConfig}" />
                       <Button Classes="icon-action" Content="📋" ToolTip.Tip="Копировать .conf"
-                              Command="{Binding $parent[DataGrid].DataContext.CopyIngressClientConfigCommand}" CommandParameter="{Binding}" />
+                              Command="{Binding $parent[DataGrid].DataContext.CopyIngressClientConfigCommand}" CommandParameter="{Binding}"
+                              IsEnabled="{Binding CanExportConfig}" />
                       <Button Classes="icon-action" Content="{Binding ToggleIcon}" ToolTip.Tip="{Binding ToggleTooltip}"
                               Command="{Binding $parent[DataGrid].DataContext.ToggleIngressClientCommand}" CommandParameter="{Binding}" />
                       <Button Classes="icon-action" Content="✎" ToolTip.Tip="Редактировать"
@@ -940,16 +942,16 @@
               <StackPanel Spacing="10">
                 <TextBlock Text="Пулы адресов и портов (для новых туннелей и входных узлов)" FontWeight="SemiBold" />
                 <Grid ColumnDefinitions="195,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
-                  <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 суперблок (/30)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="IPv4 туннели (/30)" VerticalAlignment="Center" Margin="0,0,12,8" />
                   <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Ipv4PoolCidr}" Margin="0,0,0,8" />
 
-                  <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 пул клиентов (/24)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="IPv4 клиенты (/24)" VerticalAlignment="Center" Margin="0,0,12,8" />
                   <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding IngressIpv4PoolCidr}" Margin="0,0,0,8" />
 
-                  <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 пул внутренних (/56)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="IPv6 туннели (/64)" VerticalAlignment="Center" Margin="0,0,12,8" />
                   <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Ipv6PoolPrefix}" Margin="0,0,0,8" />
 
-                  <TextBlock Grid.Row="3" Grid.Column="0" Text="IPv6 пул входных нод (/56)" VerticalAlignment="Center" Margin="0,0,12,8" />
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="IPv6 клиенты (/64)" VerticalAlignment="Center" Margin="0,0,12,8" />
                   <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding IngressIpv6PoolPrefix}" Margin="0,0,0,8" />
 
                   <TextBlock Grid.Row="4" Grid.Column="0" Text="DNS клиентов (v4 / v6)" VerticalAlignment="Center" Margin="0,0,12,8" />

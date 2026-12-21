@@ -43,13 +43,13 @@ public sealed class TunnelRepository(AppDatabase db)
                 interface_a, interface_b, subnet_index,
                 ipv4_subnet, ipv4_a, ipv4_b,
                 ipv6_subnet, ipv6_a, ipv6_b,
-                listen_port, is_transit, comment, created_utc
+                listen_port, is_transit, last_ping_v4_ms, last_ping_v6_ms, last_ping_utc, comment, created_utc
             ) VALUES (
                 $id, $server_a_id, $server_b_id, $protocol, $transport_family, $direction,
                 $interface_a, $interface_b, $subnet_index,
                 $ipv4_subnet, $ipv4_a, $ipv4_b,
                 $ipv6_subnet, $ipv6_a, $ipv6_b,
-                $listen_port, $is_transit, $comment, $created_utc
+                $listen_port, $is_transit, $last_ping_v4_ms, $last_ping_v6_ms, $last_ping_utc, $comment, $created_utc
             )
             ON CONFLICT(id) DO UPDATE SET
                 server_a_id = excluded.server_a_id,
@@ -68,6 +68,9 @@ public sealed class TunnelRepository(AppDatabase db)
                 ipv6_b = excluded.ipv6_b,
                 listen_port = excluded.listen_port,
                 is_transit = excluded.is_transit,
+                last_ping_v4_ms = excluded.last_ping_v4_ms,
+                last_ping_v6_ms = excluded.last_ping_v6_ms,
+                last_ping_utc = excluded.last_ping_utc,
                 comment = excluded.comment;
             """;
 
@@ -88,6 +91,9 @@ public sealed class TunnelRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$ipv6_b", tunnel.Ipv6B.Trim());
         cmd.Parameters.AddWithValue("$listen_port", tunnel.ListenPort);
         cmd.Parameters.AddWithValue("$is_transit", tunnel.IsTransit ? 1 : 0);
+        cmd.Parameters.AddWithValue("$last_ping_v4_ms", tunnel.LastPingV4Ms.HasValue ? tunnel.LastPingV4Ms.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$last_ping_v6_ms", tunnel.LastPingV6Ms.HasValue ? tunnel.LastPingV6Ms.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$last_ping_utc", tunnel.LastPingUtc.HasValue ? tunnel.LastPingUtc.Value.ToString("O") : DBNull.Value);
         cmd.Parameters.AddWithValue("$comment", string.IsNullOrWhiteSpace(tunnel.Comment) ? DBNull.Value : tunnel.Comment.Trim());
         cmd.Parameters.AddWithValue("$created_utc", tunnel.CreatedUtc.ToString("O"));
 
@@ -110,6 +116,24 @@ public sealed class TunnelRepository(AppDatabase db)
         cmd.CommandText = "UPDATE tunnels SET is_transit = $is_transit WHERE id = $id;";
         cmd.Parameters.AddWithValue("$id", id.ToString());
         cmd.Parameters.AddWithValue("$is_transit", isTransit ? 1 : 0);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task UpdateLastPingAsync(Guid id, double? v4Ms, double? v6Ms, DateTimeOffset measuredUtc, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            UPDATE tunnels
+            SET last_ping_v4_ms = $v4,
+                last_ping_v6_ms = $v6,
+                last_ping_utc = $ts
+            WHERE id = $id;
+            """;
+        cmd.Parameters.AddWithValue("$id", id.ToString());
+        cmd.Parameters.AddWithValue("$v4", v4Ms.HasValue ? v4Ms.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$v6", v6Ms.HasValue ? v6Ms.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$ts", measuredUtc.ToString("O"));
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -171,6 +195,9 @@ public sealed class TunnelRepository(AppDatabase db)
         Ipv6B = r.GetString(r.GetOrdinal("ipv6_b")),
         ListenPort = r.GetInt32(r.GetOrdinal("listen_port")),
         IsTransit = r.GetInt32(r.GetOrdinal("is_transit")) != 0,
+        LastPingV4Ms = r.IsDBNull(r.GetOrdinal("last_ping_v4_ms")) ? null : r.GetDouble(r.GetOrdinal("last_ping_v4_ms")),
+        LastPingV6Ms = r.IsDBNull(r.GetOrdinal("last_ping_v6_ms")) ? null : r.GetDouble(r.GetOrdinal("last_ping_v6_ms")),
+        LastPingUtc = r.IsDBNull(r.GetOrdinal("last_ping_utc")) ? null : DateTimeOffset.Parse(r.GetString(r.GetOrdinal("last_ping_utc"))),
         Comment = r.IsDBNull(r.GetOrdinal("comment")) ? null : r.GetString(r.GetOrdinal("comment")),
         CreatedUtc = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_utc")))
     };
