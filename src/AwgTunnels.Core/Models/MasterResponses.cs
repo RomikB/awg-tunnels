@@ -37,6 +37,9 @@ public sealed class ServerInfoResult
     [JsonPropertyName("version")]
     public string? Version { get; set; }
 
+    [JsonPropertyName("platform")]
+    public string? Platform { get; set; }
+
     [JsonPropertyName("hostname")]
     public string? Hostname { get; set; }
 

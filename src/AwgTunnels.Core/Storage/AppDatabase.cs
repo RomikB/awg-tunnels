@@ -56,6 +56,7 @@ public sealed class AppDatabase
                 ssh_private_key_path TEXT NULL,
                 ssh_private_key_text TEXT NULL,
                 ssh_key_passphrase TEXT NULL,
+                backend INTEGER NOT NULL DEFAULT 0,
                 master_script_path TEXT NOT NULL DEFAULT '/usr/local/sbin/awg-master',
                 wg_public_key TEXT NULL,
                 awg_public_key TEXT NULL,
@@ -195,6 +196,7 @@ public sealed class AppDatabase
             """;
         await cmd.ExecuteNonQueryAsync(ct);
 
+        await EnsureColumnExistsAsync(conn, "servers", "backend", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "servers", "has_awg_quick", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "servers", "has_nft", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "is_transit", "INTEGER NOT NULL DEFAULT 0", ct);

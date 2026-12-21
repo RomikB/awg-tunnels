@@ -21,6 +21,7 @@ public sealed partial class ServerEditorViewModel : ObservableObject
     [ObservableProperty] private string _ipv6Address = string.Empty;
     [ObservableProperty] private string _sshHost = string.Empty;
     [ObservableProperty] private int _sshPort = 22;
+    [ObservableProperty] private int _backendIndex; // 0: Linux, 1: MikroTik (via Linux relay)
     [ObservableProperty] private string _notes = string.Empty;
 
     [ObservableProperty] private string _validationMessage = string.Empty;
@@ -28,10 +29,18 @@ public sealed partial class ServerEditorViewModel : ObservableObject
     [ObservableProperty] private bool _testSucceeded;
     [ObservableProperty] private bool _isTesting;
     [ObservableProperty] private string _bootstrapCopiedHint = string.Empty;
+    [ObservableProperty] private string _bootstrapCommand = string.Empty;
 
     private ServerInfoResult? _lastProbeResult;
+    private readonly string? _extractedPubKey;
 
-    public string BootstrapCommand { get; }
+    public bool IsMikroTik => BackendIndex == 1;
+    public string SshHostWatermark => IsMikroTik
+        ? "IP/домен Linux-посредника (обязательно для MikroTik)"
+        : "Если пусто — домен → IPv4 → IPv6";
+    public string BootstrapTitle => IsMikroTik
+        ? "Инициализация Linux-посредника для MikroTik (от root по SSH)"
+        : "Инициализация сервера (выполнить от root по SSH)";
     public bool HasBootstrapPublicKey { get; }
     public bool HasBootstrapCopiedHint => !string.IsNullOrWhiteSpace(BootstrapCopiedHint);
 
@@ -56,11 +65,22 @@ public sealed partial class ServerEditorViewModel : ObservableObject
         Ipv6Address = _original.Ipv6Address ?? string.Empty;
         SshHost = _original.SshHost ?? string.Empty;
         SshPort = _original.SshPort;
+        BackendIndex = _original.Backend == ServerBackend.MikroTik ? 1 : 0;
         Notes = _original.Notes ?? string.Empty;
 
-        var extractedPubKey = SshKeyService.TryExtractPublicKey(_settings);
-        HasBootstrapPublicKey = !string.IsNullOrWhiteSpace(extractedPubKey);
-        BootstrapCommand = BootstrapCommandBuilder.BuildInitCommand(_settings, extractedPubKey);
+        _extractedPubKey = SshKeyService.TryExtractPublicKey(_settings);
+        HasBootstrapPublicKey = !string.IsNullOrWhiteSpace(_extractedPubKey);
+        BootstrapCommand = BootstrapCommandBuilder.BuildInitCommand(_settings, _extractedPubKey, CurrentBackend);
+    }
+
+    private ServerBackend CurrentBackend => BackendIndex == 1 ? ServerBackend.MikroTik : ServerBackend.Linux;
+
+    partial void OnBackendIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(IsMikroTik));
+        OnPropertyChanged(nameof(SshHostWatermark));
+        OnPropertyChanged(nameof(BootstrapTitle));
+        BootstrapCommand = BootstrapCommandBuilder.BuildInitCommand(_settings, _extractedPubKey, CurrentBackend);
     }
 
     partial void OnValidationMessageChanged(string value) =>
@@ -159,6 +179,7 @@ public sealed partial class ServerEditorViewModel : ObservableObject
         Ipv6Address = NullIfBlank(Ipv6Address),
         SshHost = NullIfBlank(SshHost),
         SshPort = SshPort,
+        Backend = CurrentBackend,
         WgPublicKey = _original.WgPublicKey,
         AwgPublicKey = _original.AwgPublicKey,
         MasterVersion = _original.MasterVersion,

@@ -313,3 +313,16 @@ Parses `awg show all dump` into JSON **without** exposing private keys. Because 
   - Ingress IPv6 pool: independent random RFC 4193 ULA prefix `fdXX:XXXX:XXXX:XX00::/56`, `/64` per ingress node (starting at `:01::/64`, gateway `::1/64`, clients `::2/128 .. ::fe/128`).
   - Ingress interface naming: `<proto>-in-<N>` (e.g., `wg-in-1`, `awg-in-1`, ≤ 15 chars).
   - `AllowedIPs`: tunnel peer addresses only (`<peer_ipv4>/32, <peer_ipv6>/128`) in standard mode, or `0.0.0.0/0, ::/0` with `Table = off` in transit mode.
+
+---
+
+## MikroTik Relay Agent (`scripts/awg-master-mikrotik.py`)
+
+For `ServerBackend.MikroTik`, the client connects via SSH to a Gentoo Linux relay host and executes `/usr/local/sbin/awg-master-mikrotik` (`root:root`, `0700`, Python 3.12+ stdlib only, no `venv`).
+
+- Reads MikroTik plain HTTP REST API credentials from `/etc/awg-tunnels/mikrotik.conf` (`root:root`, `0600`).
+- Implements the same CLI/JSON contract for `status`, `info`, `self-update`, `wg key-ensure|create|set-transit|ingress-sync|delete|status`, `route sync|apply|status|clear`, and `ping`.
+- Tags every created RouterOS object with `comment="awg-tunnels:..."` so existing router rules are never modified or deleted.
+- `info --json` returns `"platform": "mikrotik"` with `tools.awg = false`, `tools.awg_quick = false`, `tools.iperf3 = false`.
+- `awg *` and `iperf3-*` return JSON errors (`"ok": false`).
+- Bootstrapped on Gentoo with `scripts/init-mikrotik.sh` (no package installation; preserves existing `/usr/local/sbin/awg-master` permission in `/etc/sudoers.d/awg-tunnels`).

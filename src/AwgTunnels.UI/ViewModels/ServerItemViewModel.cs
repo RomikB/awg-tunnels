@@ -103,7 +103,8 @@ public sealed partial class ServerItemViewModel : ObservableObject
         OsName = string.IsNullOrWhiteSpace(Model.OsName) ? "—" : Model.OsName;
         KernelVersion = string.IsNullOrWhiteSpace(Model.KernelVersion) ? "—" : Model.KernelVersion;
 
-        var tools = new List<string>(4);
+        var tools = new List<string>(5);
+        if (Model.Backend == ServerBackend.MikroTik) tools.Add("MT");
         if (Model.HasWg && Model.HasWgQuick) tools.Add("WG");
         else if (Model.HasWg) tools.Add("wg");
         if (Model.HasAwg && Model.HasAwgQuick) tools.Add("AWG");

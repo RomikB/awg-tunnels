@@ -50,6 +50,12 @@ public enum IngressDirection
     OutboundInitiator = 1
 }
 
+public enum ServerBackend
+{
+    Linux = 0,
+    MikroTik = 1
+}
+
 public enum AwgVersion
 {
     V2_0 = 20,

@@ -53,14 +53,14 @@ public sealed class ServerRepository(AppDatabase db)
         cmd.CommandText = """
             INSERT INTO servers (
                 id, slug, name, domain, ipv4_address, ipv6_address,
-                ssh_host, ssh_port,
+                ssh_host, ssh_port, backend,
                 wg_public_key, awg_public_key,
                 master_version, os_name, kernel_version,
                 has_wg, has_wg_quick, has_awg, has_awg_quick, has_iperf3, has_nft,
                 notes, last_checked_utc, created_utc
             ) VALUES (
                 $id, $slug, $name, $domain, $ipv4, $ipv6,
-                $ssh_host, $ssh_port,
+                $ssh_host, $ssh_port, $backend,
                 $wg_pub, $awg_pub,
                 $master_version, $os_name, $kernel_version,
                 $has_wg, $has_wg_quick, $has_awg, $has_awg_quick, $has_iperf3, $has_nft,
@@ -74,6 +74,7 @@ public sealed class ServerRepository(AppDatabase db)
                 ipv6_address = excluded.ipv6_address,
                 ssh_host = excluded.ssh_host,
                 ssh_port = excluded.ssh_port,
+                backend = excluded.backend,
                 wg_public_key = excluded.wg_public_key,
                 awg_public_key = excluded.awg_public_key,
                 master_version = excluded.master_version,
@@ -97,6 +98,7 @@ public sealed class ServerRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$ipv6", ToDbNull(server.Ipv6Address));
         cmd.Parameters.AddWithValue("$ssh_host", ToDbNull(server.SshHost));
         cmd.Parameters.AddWithValue("$ssh_port", server.SshPort);
+        cmd.Parameters.AddWithValue("$backend", (int)server.Backend);
         cmd.Parameters.AddWithValue("$wg_pub", ToDbNull(server.WgPublicKey));
         cmd.Parameters.AddWithValue("$awg_pub", ToDbNull(server.AwgPublicKey));
         cmd.Parameters.AddWithValue("$master_version", ToDbNull(server.MasterVersion));
@@ -192,6 +194,7 @@ public sealed class ServerRepository(AppDatabase db)
         Ipv6Address = GetNullableString(r, "ipv6_address"),
         SshHost = GetNullableString(r, "ssh_host"),
         SshPort = r.GetInt32(r.GetOrdinal("ssh_port")),
+        Backend = (ServerBackend)r.GetInt32(r.GetOrdinal("backend")),
         WgPublicKey = GetNullableString(r, "wg_public_key"),
         AwgPublicKey = GetNullableString(r, "awg_public_key"),
         MasterVersion = GetNullableString(r, "master_version"),

@@ -7,9 +7,12 @@ public static class BootstrapCommandBuilder
     public const string DefaultInitScriptUrl =
         "https://raw.githubusercontent.com/RomikB/awg-tunnels/main/scripts/init.sh";
 
+    public const string DefaultMikroTikInitScriptUrl =
+        "https://raw.githubusercontent.com/RomikB/awg-tunnels/main/scripts/init-mikrotik.sh";
+
     public const string DefaultServiceUser = "awg-agent";
 
-    public static string BuildInitCommand(AppSettings settings, string? publicKey = null)
+    public static string BuildInitCommand(AppSettings settings, string? publicKey = null, ServerBackend backend = ServerBackend.Linux)
     {
         var resolvedPubKey = publicKey ?? SshKeyService.TryExtractPublicKey(settings);
 
@@ -27,7 +30,8 @@ public static class BootstrapCommandBuilder
             args.Add($"\"{EscapeDoubleQuoted(resolvedPubKey.Trim())}\"");
         }
 
-        var baseCmd = $"curl -fsSL {DefaultInitScriptUrl} | sudo bash";
+        var url = backend == ServerBackend.MikroTik ? DefaultMikroTikInitScriptUrl : DefaultInitScriptUrl;
+        var baseCmd = $"curl -fsSL {url} | sudo bash";
         return args.Count == 0
             ? baseCmd
             : $"{baseCmd} -s -- {string.Join(' ', args)}";

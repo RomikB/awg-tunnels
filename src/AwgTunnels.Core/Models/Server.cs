@@ -10,6 +10,7 @@ public sealed class Server
     public string? Ipv6Address { get; set; }
     public string? SshHost { get; set; }
     public int SshPort { get; set; } = 22;
+    public ServerBackend Backend { get; set; } = ServerBackend.Linux;
     public string? WgPublicKey { get; set; }
     public string? AwgPublicKey { get; set; }
     public string? MasterVersion { get; set; }
@@ -50,6 +51,7 @@ public sealed class Server
         Ipv6Address = Ipv6Address,
         SshHost = SshHost,
         SshPort = SshPort,
+        Backend = Backend,
         WgPublicKey = WgPublicKey,
         AwgPublicKey = AwgPublicKey,
         MasterVersion = MasterVersion,

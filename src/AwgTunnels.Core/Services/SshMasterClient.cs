@@ -455,6 +455,14 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
             throw new InvalidOperationException($"Command failed (exit {exitCode}): {stderr.Trim()}");
     }
 
+    internal static string GetMasterScriptPath(Server server) =>
+        server.Backend == ServerBackend.MikroTik
+            ? AppSettings.MikroTikMasterScriptPath
+            : AppSettings.MasterScriptPath;
+
+    internal static string BuildMasterCommand(Server server, string args) =>
+        $"sudo -n {ShellQuote(GetMasterScriptPath(server))} {args}";
+
     private async Task<(int ExitCode, string Stdout, string Stderr)> ExecuteMasterCommandAsync(
         Server server,
         AppSettings settings,
@@ -468,7 +476,7 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         if (string.IsNullOrWhiteSpace(username))
             throw new InvalidOperationException("SSH username is not configured in Settings.");
 
-        var fullCommand = $"sudo -n {ShellQuote(AppSettings.MasterScriptPath)} {args}";
+        var fullCommand = BuildMasterCommand(server, args);
         var effectiveTimeout = commandTimeoutOverride ?? CommandTimeout;
         var sessionKey = GetSessionKey(server);
         var fingerprint = BuildFingerprint(server, settings);

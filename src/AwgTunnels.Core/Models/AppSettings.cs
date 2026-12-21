@@ -5,6 +5,7 @@ namespace AwgTunnels.Core.Models;
 public sealed class AppSettings
 {
     public const string MasterScriptPath = "/usr/local/sbin/awg-master";
+    public const string MikroTikMasterScriptPath = "/usr/local/sbin/awg-master-mikrotik";
 
     public string SshUsername { get; set; } = "awg-agent";
     public SshAuthMode SshAuthMode { get; set; } = SshAuthMode.KeyFile;

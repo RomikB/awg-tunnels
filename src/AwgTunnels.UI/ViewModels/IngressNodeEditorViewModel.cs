@@ -345,6 +345,12 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             return;
         }
 
+        if (CurrentProtocol == TunnelProtocol.AmneziaWg && SelectedServer.Backend == ServerBackend.MikroTik)
+        {
+            ValidationMessage = "AmneziaWG не поддерживается нативно на MikroTik RouterOS. Выберите WireGuard.";
+            return;
+        }
+
         var iface = InterfaceName.Trim();
         if (string.IsNullOrWhiteSpace(iface) || iface.Length > TunnelAllocator.MaxLinuxInterfaceLength)
         {

@@ -5,7 +5,7 @@
         x:DataType="vm:ServerEditorViewModel"
         Title="{Binding WindowTitle}"
         Width="600"
-        Height="590"
+        Height="660"
         MinWidth="520"
         MinHeight="500"
         WindowStartupLocation="CenterOwner"
@@ -40,29 +40,39 @@
       <StackPanel Spacing="12" Margin="0,0,8,0">
         <TextBlock Text="Основные данные" FontWeight="SemiBold" FontSize="14" />
 
-        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
-          <TextBlock Grid.Row="0" Grid.Column="0" Text="Slug (2–5 симв.) *" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding Slug}" Watermark="de1, nl2, s105" Margin="0,0,0,8" />
+        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
+          <TextBlock Grid.Row="0" Grid.Column="0" Text="Тип узла" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <ComboBox Grid.Row="0" Grid.Column="1" SelectedIndex="{Binding BackendIndex}" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+            <ComboBoxItem Content="Linux (прямое управление awg-master)" />
+            <ComboBoxItem Content="MikroTik RouterOS v7 (через Linux-посредник)" />
+          </ComboBox>
 
-          <TextBlock Grid.Row="1" Grid.Column="0" Text="Имя сервера *" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Name}" Watermark="Frankfurt VPS #1" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="1" Grid.Column="0" Text="Slug (2–5 симв.) *" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Slug}" Watermark="de1, nl2, mt1" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="2" Grid.Column="0" Text="Домен" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Domain}" Watermark="de1.example.com" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="2" Grid.Column="0" Text="Имя сервера *" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding Name}" Watermark="Frankfurt VPS #1" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="3" Grid.Column="0" Text="IPv4 адрес" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Ipv4Address}" Watermark="203.0.113.10" Margin="0,0,0,8" />
+          <TextBlock Grid.Row="3" Grid.Column="0" Text="Домен" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Domain}" Watermark="de1.example.com" Margin="0,0,0,8" />
 
-          <TextBlock Grid.Row="4" Grid.Column="0" Text="IPv6 адрес" VerticalAlignment="Center" Margin="0,0,10,0" />
-          <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Ipv6Address}" Watermark="2001:db8::1" />
+          <TextBlock Grid.Row="4" Grid.Column="0" Text="IPv4 адрес" VerticalAlignment="Center" Margin="0,0,10,8" />
+          <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding Ipv4Address}" Watermark="203.0.113.10" Margin="0,0,0,8" />
+
+          <TextBlock Grid.Row="5" Grid.Column="0" Text="IPv6 адрес" VerticalAlignment="Center" Margin="0,0,10,0" />
+          <TextBox Grid.Row="5" Grid.Column="1" Text="{Binding Ipv6Address}" Watermark="2001:db8::1" />
         </Grid>
+
+        <TextBlock Text="Для MikroTik указывайте здесь внешний IP/домен самого роутера, а в «SSH-хост» ниже — адрес Linux-посредника."
+                   IsVisible="{Binding IsMikroTik}"
+                   FontSize="11" Foreground="{DynamicResource TextSubtleBrush}" TextWrapping="Wrap" />
 
         <Separator Margin="0,4" />
         <TextBlock Text="SSH подключение" FontWeight="SemiBold" FontSize="14" />
 
         <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto">
           <TextBlock Grid.Row="0" Grid.Column="0" Text="SSH-хост (опц.)" VerticalAlignment="Center" Margin="0,0,10,8" />
-          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SshHost}" Watermark="Если пусто — домен → IPv4 → IPv6" Margin="0,0,0,8" />
+          <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding SshHost}" Watermark="{Binding SshHostWatermark}" Margin="0,0,0,8" />
 
           <TextBlock Grid.Row="1" Grid.Column="0" Text="SSH-порт" VerticalAlignment="Center" Margin="0,0,10,0" />
           <NumericUpDown Grid.Row="1" Grid.Column="1" Value="{Binding SshPort}" Minimum="1" Maximum="65535" Increment="1" FormatString="0" ShowButtonSpinner="False" Width="95" HorizontalAlignment="Left" />
@@ -70,7 +80,7 @@
 
         <Border Classes="card" Background="{DynamicResource SurfaceBannerBrush}">
           <StackPanel Spacing="6">
-            <TextBlock Text="Инициализация сервера (выполнить от root по SSH)" FontWeight="SemiBold" FontSize="12" />
+            <TextBlock Text="{Binding BootstrapTitle}" FontWeight="SemiBold" FontSize="12" />
             <Grid ColumnDefinitions="*,Auto">
               <TextBox Grid.Column="0"
                        Text="{Binding BootstrapCommand}"

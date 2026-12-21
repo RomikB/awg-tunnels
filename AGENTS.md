@@ -19,8 +19,10 @@ docs/
 ├── protocol.md                 # CLI/JSON контракт awg-master v0.8.0 и адресация
 └── ingress-and-routing-plan.md # Архитектура ingress и L3 PBR (Вариант 2Б)
 scripts/
-├── init.sh                     # Разовый bootstrap от root + опциональная установка утилит
-└── awg-master.sh               # Мастер-скрипт v0.8.0 -> /usr/local/sbin/awg-master (0700)
+├── init.sh                     # Разовый bootstrap от root + опциональная установка утилит (Ubuntu)
+├── init-mikrotik.sh            # Bootstrap Gentoo-посредника для MikroTik REST API (без SSL/пакетов)
+├── awg-master.sh               # Мастер-скрипт v0.8.0 -> /usr/local/sbin/awg-master (0700)
+└── awg-master-mikrotik.py      # Python 3.12+ (stdlib) агент MikroTik -> /usr/local/sbin/awg-master-mikrotik (0700)
 src/
 ├── AwgTunnels.sln
 ├── AwgTunnels.Core/            # Models/, Storage/, Services/ (без зависимости от UI)
@@ -43,7 +45,7 @@ SQLite БД: `%LOCALAPPDATA%\AwgTunnels\awg-tunnels.db` (Windows) или `LocalA
 - `iperf3-client`: `stdout` и `stderr` разделены, чтобы предупреждения `iperf3` не ломали JSON.
 
 ### SSH-подключение
-- **Один общий** SSH-пользователь (`awg-agent`) и приватный ключ в `AppSettings` (файл или inline + опц. пароль). Путь к скрипту фиксирован (`AppSettings.MasterScriptPath`).
+- **Один общий** SSH-пользователь (`awg-agent`) и приватный ключ в `AppSettings` (файл или inline + опц. пароль). Путь к скрипту фиксирован по `Server.Backend`: `AppSettings.MasterScriptPath` (`Linux`) или `AppSettings.MikroTikMasterScriptPath` (`MikroTik`).
 - Генерация/экспорт ключей `ed25519` — через системный `ssh-keygen` (`SshKeyService`).
 - `SshMasterClient`: пул сессий (1 `SshClient`/сервер + `SemaphoreSlim(1, 1)` + автопереподключение); свой резолвер `SshEndpointResolver` (`IPv4 → Домен → IPv6`, если `SSH-хост` не задан); нативные `ConnectAsync` / `ExecuteAsync` без `Task.Run`; стандартные `KeyExchangeAlgorithms` (не переопределять без запроса).
 - Экземпляры `ISshMasterClient` и `TunnelOrchestrator` шарятся между `MainWindow` и диалогами; на `ShutdownRequested` вызывается `Dispose()`.
@@ -77,7 +79,9 @@ SQLite БД: `%LOCALAPPDATA%\AwgTunnels\awg-tunnels.db` (Windows) или `LocalA
 
 ```powershell
 wsl bash -n scripts/init.sh
+wsl bash -n scripts/init-mikrotik.sh
 wsl bash -n scripts/awg-master.sh
+wsl python3 -m py_compile scripts/awg-master-mikrotik.py
 dotnet build src/AwgTunnels.sln --no-restore
 dotnet test src/AwgTunnels.sln --no-build
 dotnet run --project src/AwgTunnels.UI/AwgTunnels.UI.csproj

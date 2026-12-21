@@ -690,6 +690,27 @@ public sealed class IngressAndRoutingTests : IDisposable
         Assert.False(IngressAllocator.IsValidExtraAllowedIps("not-a-cidr", out _));
     }
 
+    [Fact]
+    public async Task MikroTikBackend_PersistsSelectsRelayScriptAndBuildsGentooInitCommand()
+    {
+        var linux = new Server { Slug = "lx1", Name = "Linux", Ipv4Address = "1.1.1.1", Backend = ServerBackend.Linux };
+        var mt = new Server { Slug = "mt1", Name = "MikroTik", Ipv4Address = "2.2.2.2", SshHost = "1.1.1.1", Backend = ServerBackend.MikroTik };
+        await _serverRepo.UpsertAsync(linux);
+        await _serverRepo.UpsertAsync(mt);
+
+        var reloadedMt = await _serverRepo.GetByIdAsync(mt.Id);
+        Assert.Equal(ServerBackend.MikroTik, reloadedMt!.Backend);
+        Assert.Equal(ServerBackend.Linux, (await _serverRepo.GetByIdAsync(linux.Id))!.Backend);
+
+        Assert.Equal("sudo -n '/usr/local/sbin/awg-master' info --json", SshMasterClient.BuildMasterCommand(linux, "info --json"));
+        Assert.Equal("sudo -n '/usr/local/sbin/awg-master-mikrotik' info --json", SshMasterClient.BuildMasterCommand(mt, "info --json"));
+
+        var settings = new AppSettings { SshUsername = "awg-agent" };
+        var cmd = BootstrapCommandBuilder.BuildInitCommand(settings, "ssh-ed25519 AAAATEST", ServerBackend.MikroTik);
+        Assert.Contains("scripts/init-mikrotik.sh", cmd);
+        Assert.Contains("--pubkey \"ssh-ed25519 AAAATEST\"", cmd);
+    }
+
     private sealed class FakeRoutingSshClient : ISshMasterClient
     {
         public event Action<CommandLogEntry>? CommandLogged { add { } remove { } }
