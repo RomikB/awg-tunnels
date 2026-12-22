@@ -253,6 +253,8 @@ public sealed class BenchmarkTests : IDisposable
             throw new NotImplementedException();
         public Task<WgCreateResult> CreateWgInterfaceAsync(Server server, AppSettings settings, WgCreateRequest request, CancellationToken ct = default) =>
             throw new NotImplementedException();
+        public Task<WgSetPeerResult> SetWgPeerAsync(Server server, AppSettings settings, WgSetPeerRequest request, CancellationToken ct = default) =>
+            throw new NotImplementedException();
         public Task<WgDeleteResult> DeleteWgInterfaceAsync(Server server, AppSettings settings, string interfaceName, CancellationToken ct = default) =>
             throw new NotImplementedException();
         public Task<WgStatusResult> GetWgStatusAsync(Server server, AppSettings settings, CancellationToken ct = default) =>

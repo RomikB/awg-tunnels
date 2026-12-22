@@ -711,6 +711,38 @@ public sealed class IngressAndRoutingTests : IDisposable
         Assert.Contains("--pubkey \"ssh-ed25519 AAAATEST\"", cmd);
     }
 
+    [Fact]
+    public async Task IngressNodePublicKey_PersistedFromSyncAndPreferredOverServerKey()
+    {
+        var mt = new Server
+        {
+            Slug = "mt1",
+            Name = "MikroTik",
+            Ipv4Address = "2.2.2.2",
+            SshHost = "1.1.1.1",
+            Backend = ServerBackend.MikroTik,
+            WgPublicKey = "old-server-key="
+        };
+        await _serverRepo.UpsertAsync(mt);
+
+        var settings = await _settingsRepo.GetAsync();
+        var fake = new FakeRoutingSshClient();
+        var ingOrch = new IngressOrchestrator(fake, _serverRepo, _ingressRepo, _routeRepo);
+
+        var node = IngressOrchestrator.BuildNodeDraft(mt, TunnelProtocol.WireGuard, TransportAddressFamily.Ipv4, settings, [], []);
+        await ingOrch.SyncNodeAndRecalculateAsync(node, mt, settings);
+
+        var reloadedNode = await _ingressRepo.GetNodeByIdAsync(node.Id);
+        Assert.Equal($"pub-mt1-{node.InterfaceName}=", reloadedNode!.PublicKey);
+        // Server.WgPublicKey is not overwritten on MikroTik (keys are per-interface)
+        Assert.Equal("old-server-key=", mt.WgPublicKey);
+
+        var client = IngressOrchestrator.BuildClientDraft(reloadedNode, "mt-phone", []);
+        var conf = ClientConfigBuilder.Build(reloadedNode, client, mt);
+        Assert.Contains($"PublicKey = pub-mt1-{node.InterfaceName}=", conf);
+        Assert.DoesNotContain("old-server-key=", conf);
+    }
+
     private sealed class FakeRoutingSshClient : ISshMasterClient
     {
         public event Action<CommandLogEntry>? CommandLogged { add { } remove { } }
@@ -726,7 +758,9 @@ public sealed class IngressAndRoutingTests : IDisposable
         public Task<WgKeyEnsureResult> EnsureWgKeyAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
             Task.FromResult(new WgKeyEnsureResult { Ok = true, Created = true, PublicKey = $"pub-{server.Slug}=" });
         public Task<WgCreateResult> CreateWgInterfaceAsync(Server server, AppSettings settings, WgCreateRequest request, CancellationToken ct = default) =>
-            Task.FromResult(new WgCreateResult { Ok = true, InterfaceName = request.InterfaceName });
+            Task.FromResult(new WgCreateResult { Ok = true, InterfaceName = request.InterfaceName, PublicKey = $"pub-{server.Slug}-{request.InterfaceName}=" });
+        public Task<WgSetPeerResult> SetWgPeerAsync(Server server, AppSettings settings, WgSetPeerRequest request, CancellationToken ct = default) =>
+            Task.FromResult(new WgSetPeerResult { Ok = true, InterfaceName = request.InterfaceName, PeerPublicKey = request.PeerPublicKey, ReloadedLive = true });
         public Task<WgSetTransitResult> SetWgTransitAsync(Server server, AppSettings settings, string interfaceName, bool enabled, string? peerIpv4Allowed = null, string? peerIpv6Allowed = null, CancellationToken ct = default)
         {
             TransitCalls.Add((server.Slug, interfaceName, enabled));
@@ -735,7 +769,7 @@ public sealed class IngressAndRoutingTests : IDisposable
         public Task<WgIngressSyncResult> SyncWgIngressAsync(Server server, AppSettings settings, WgIngressSyncRequest request, CancellationToken ct = default)
         {
             IngressSyncCalls.Add(request);
-            return Task.FromResult(new WgIngressSyncResult { Ok = true, InterfaceName = request.InterfaceName, ListenPort = request.ListenPort, PeerCount = request.Peers.Count });
+            return Task.FromResult(new WgIngressSyncResult { Ok = true, InterfaceName = request.InterfaceName, ListenPort = request.ListenPort, PublicKey = $"pub-{server.Slug}-{request.InterfaceName}=", PeerCount = request.Peers.Count });
         }
         public Task<WgDeleteResult> DeleteWgInterfaceAsync(Server server, AppSettings settings, string interfaceName, CancellationToken ct = default) =>
             Task.FromResult(new WgDeleteResult { Ok = true, InterfaceName = interfaceName, Deleted = true });
@@ -746,7 +780,7 @@ public sealed class IngressAndRoutingTests : IDisposable
         public Task<WgIngressSyncResult> SyncAwgIngressAsync(Server server, AppSettings settings, WgIngressSyncRequest request, CancellationToken ct = default)
         {
             AwgIngressSyncCalls.Add(request);
-            return Task.FromResult(new WgIngressSyncResult { Ok = true, InterfaceName = request.InterfaceName, ListenPort = request.ListenPort, PeerCount = request.Peers.Count });
+            return Task.FromResult(new WgIngressSyncResult { Ok = true, InterfaceName = request.InterfaceName, ListenPort = request.ListenPort, PublicKey = $"awg-pub-{server.Slug}=", PeerCount = request.Peers.Count });
         }
         public Task<WgDeleteResult> DeleteAwgInterfaceAsync(Server server, AppSettings settings, string interfaceName, CancellationToken ct = default) =>
             Task.FromResult(new WgDeleteResult { Ok = true, InterfaceName = interfaceName, Deleted = true });

@@ -20,9 +20,9 @@ public static class ClientConfigBuilder
             ?? throw new InvalidOperationException(
                 $"У сервера '{server.Slug}' не задан внешний адрес ({TunnelOrchestrator.GetTransportDisplayName(node.EndpointFamily)}).");
 
-        var serverPubKey = node.Protocol == TunnelProtocol.AmneziaWg
-            ? server.AwgPublicKey
-            : server.WgPublicKey;
+        var serverPubKey = !string.IsNullOrWhiteSpace(node.PublicKey)
+            ? node.PublicKey
+            : (node.Protocol == TunnelProtocol.AmneziaWg ? server.AwgPublicKey : server.WgPublicKey);
 
         if (string.IsNullOrWhiteSpace(serverPubKey))
         {

@@ -105,6 +105,7 @@ public sealed class AppDatabase
                 id TEXT PRIMARY KEY,
                 server_id TEXT NOT NULL,
                 iface_name TEXT NOT NULL,
+                public_key TEXT NULL,
                 protocol INTEGER NOT NULL DEFAULT 0,
                 awg_params_json TEXT NULL,
                 direction INTEGER NOT NULL DEFAULT 0,
@@ -203,6 +204,7 @@ public sealed class AppDatabase
         await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_v4_ms", "REAL NULL", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_v6_ms", "REAL NULL", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_utc", "TEXT NULL", ct);
+        await EnsureColumnExistsAsync(conn, "ingress_nodes", "public_key", "TEXT NULL", ct);
         await EnsureColumnExistsAsync(conn, "ingress_nodes", "use_preshared_keys", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "ingress_clients", "preshared_key", "TEXT NULL", ct);
         await EnsureColumnExistsAsync(conn, "ingress_clients", "awg_client_overrides_json", "TEXT NULL", ct);

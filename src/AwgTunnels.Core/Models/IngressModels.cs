@@ -293,6 +293,7 @@ public sealed class IngressNode
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ServerId { get; set; }
     public string InterfaceName { get; set; } = string.Empty;
+    public string? PublicKey { get; set; }
     public TunnelProtocol Protocol { get; set; } = TunnelProtocol.WireGuard;
     public string? AwgParamsJson { get; set; }
     public IngressDirection Direction { get; set; } = IngressDirection.InboundListener;
@@ -319,6 +320,7 @@ public sealed class IngressNode
         Id = Id,
         ServerId = ServerId,
         InterfaceName = InterfaceName,
+        PublicKey = PublicKey,
         Protocol = Protocol,
         AwgParamsJson = AwgParamsJson,
         Direction = Direction,

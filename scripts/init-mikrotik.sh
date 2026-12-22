@@ -100,7 +100,7 @@ print_routeros_commands() {
 # RouterOS v7 REST API setup for awg-tunnels relay (${relay_ip})
 # Run in MikroTik Terminal / WinBox (adjust address= if needed):
 :if ([/ip/service/get www disabled]) do={ :error "awg-tunnels: www (REST API) is disabled on MikroTik; enable it first to continue" } else={ :put "awg-tunnels: www (REST API) is enabled" };
-:if ([:len [/user/group/find name="${api_user}"]] = 0) do={ /user/group/add name="${api_user}" policy=rest-api,read,write,test comment="awg-tunnels relay" } else={ /user/group/set [find name="${api_user}"] policy=rest-api,read,write,test };
+:if ([:len [/user/group/find name="${api_user}"]] = 0) do={ /user/group/add name="${api_user}" policy=api,rest-api,read,write,test comment="awg-tunnels relay" } else={ /user/group/set [find name="${api_user}"] policy=api,rest-api,read,write,test };
 :if ([:len [/user/find name="${api_user}"]] = 0) do={ /user/add name="${api_user}" group="${api_user}" address="${relay_ip}" password="${api_pass}" comment="awg-tunnels relay" } else={ /user/set [find name="${api_user}"] group="${api_user}" address="${relay_ip}" password="${api_pass}" disabled=no };
 EOF
 }

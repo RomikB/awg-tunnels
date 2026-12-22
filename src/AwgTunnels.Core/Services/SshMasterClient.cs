@@ -73,9 +73,12 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         args.Append(" --iface ").Append(ShellQuote(request.InterfaceName));
         args.Append(" --ipv4 ").Append(ShellQuote(request.LocalIpv4Cidr));
         args.Append(" --ipv6 ").Append(ShellQuote(request.LocalIpv6Cidr));
-        args.Append(" --peer-pubkey ").Append(ShellQuote(request.PeerPublicKey));
-        args.Append(" --peer-ipv4 ").Append(ShellQuote(request.PeerIpv4Allowed));
-        args.Append(" --peer-ipv6 ").Append(ShellQuote(request.PeerIpv6Allowed));
+        if (!string.IsNullOrWhiteSpace(request.PeerPublicKey))
+            args.Append(" --peer-pubkey ").Append(ShellQuote(request.PeerPublicKey.Trim()));
+        if (!string.IsNullOrWhiteSpace(request.PeerIpv4Allowed))
+            args.Append(" --peer-ipv4 ").Append(ShellQuote(request.PeerIpv4Allowed.Trim()));
+        if (!string.IsNullOrWhiteSpace(request.PeerIpv6Allowed))
+            args.Append(" --peer-ipv6 ").Append(ShellQuote(request.PeerIpv6Allowed.Trim()));
 
         if (request.ListenPort.HasValue && request.ListenPort.Value > 0)
             args.Append(" --listen-port ").Append(request.ListenPort.Value);
@@ -96,6 +99,36 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         var result = MasterScriptParser.ParseWgCreate(stdout);
         if (!result.Ok)
             throw new InvalidOperationException(result.Error ?? $"wg create failed (exit {exitCode}).");
+        return result;
+    }
+
+    public async Task<WgSetPeerResult> SetWgPeerAsync(
+        Server server,
+        AppSettings settings,
+        WgSetPeerRequest request,
+        CancellationToken ct = default)
+    {
+        var args = new StringBuilder("wg set-peer");
+        args.Append(" --iface ").Append(ShellQuote(request.InterfaceName));
+        args.Append(" --peer-pubkey ").Append(ShellQuote(request.PeerPublicKey.Trim()));
+        if (!string.IsNullOrWhiteSpace(request.PeerIpv4Allowed))
+            args.Append(" --peer-ipv4 ").Append(ShellQuote(request.PeerIpv4Allowed.Trim()));
+        if (!string.IsNullOrWhiteSpace(request.PeerIpv6Allowed))
+            args.Append(" --peer-ipv6 ").Append(ShellQuote(request.PeerIpv6Allowed.Trim()));
+        if (!string.IsNullOrWhiteSpace(request.Endpoint))
+            args.Append(" --endpoint ").Append(ShellQuote(request.Endpoint.Trim()));
+        if (request.KeepaliveSeconds > 0)
+            args.Append(" --keepalive ").Append(request.KeepaliveSeconds);
+        if (request.Transit)
+            args.Append(" --transit");
+        args.Append(" --json");
+
+        var (exitCode, stdout, stderr) = await ExecuteMasterCommandAsync(server, settings, args.ToString(), ct);
+        EnsureStdout(stdout, stderr, exitCode);
+
+        var result = MasterScriptParser.ParseWgSetPeer(stdout);
+        if (!result.Ok)
+            throw new InvalidOperationException(result.Error ?? $"wg set-peer failed (exit {exitCode}).");
         return result;
     }
 

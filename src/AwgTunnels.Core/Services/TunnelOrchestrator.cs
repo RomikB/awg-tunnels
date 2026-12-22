@@ -161,75 +161,169 @@ public sealed class TunnelOrchestrator(
             endpointForB = FormatEndpoint(hostA, tunnel.ListenPort);
         }
 
-        // Ensure WireGuard keys on both servers (single key per server)
-        var pubA = await EnsureServerWgKeyAsync(serverA, settings, ct);
-        var pubB = await EnsureServerWgKeyAsync(serverB, settings, ct);
-
-        var reqA = new WgCreateRequest
+        // Two-phase creation (works uniformly on Linux shared-key and MikroTik per-interface-key backends):
+        // Phase 1: create [Interface] on both sides (listener first) and collect each interface's real public key.
+        var createA = new WgCreateRequest
         {
             InterfaceName = tunnel.InterfaceA,
             LocalIpv4Cidr = tunnel.Ipv4A,
             LocalIpv6Cidr = tunnel.Ipv6A,
-            PeerPublicKey = pubB,
-            PeerIpv4Allowed = $"{tunnel.Ipv4BHost}/32",
-            PeerIpv6Allowed = $"{tunnel.Ipv6BHost}/128",
-            ListenPort = portOnA,
-            Endpoint = endpointForA,
-            KeepaliveSeconds = endpointForA is not null ? 25 : 0
+            ListenPort = portOnA
         };
 
-        var reqB = new WgCreateRequest
+        var createB = new WgCreateRequest
         {
             InterfaceName = tunnel.InterfaceB,
             LocalIpv4Cidr = tunnel.Ipv4B,
             LocalIpv6Cidr = tunnel.Ipv6B,
-            PeerPublicKey = pubA,
+            ListenPort = portOnB
+        };
+
+        var peerA = new WgSetPeerRequest
+        {
+            InterfaceName = tunnel.InterfaceA,
+            PeerPublicKey = string.Empty, // populated from Phase 1
+            PeerIpv4Allowed = $"{tunnel.Ipv4BHost}/32",
+            PeerIpv6Allowed = $"{tunnel.Ipv6BHost}/128",
+            Endpoint = endpointForA,
+            KeepaliveSeconds = endpointForA is not null ? 25 : 0
+        };
+
+        var peerB = new WgSetPeerRequest
+        {
+            InterfaceName = tunnel.InterfaceB,
+            PeerPublicKey = string.Empty, // populated from Phase 1
             PeerIpv4Allowed = $"{tunnel.Ipv4AHost}/32",
             PeerIpv6Allowed = $"{tunnel.Ipv6AHost}/128",
-            ListenPort = portOnB,
             Endpoint = endpointForB,
             KeepaliveSeconds = endpointForB is not null ? 25 : 0
         };
 
         // Always create listener side first, then initiator side
         Server firstServer, secondServer;
-        WgCreateRequest firstReq, secondReq;
+        WgCreateRequest firstCreate, secondCreate;
+        WgSetPeerRequest firstPeerTemplate, secondPeerTemplate;
         if (tunnel.Direction == TunnelDirection.BToA)
         {
-            firstServer = serverA; firstReq = reqA;
-            secondServer = serverB; secondReq = reqB;
+            firstServer = serverA; firstCreate = createA; firstPeerTemplate = peerA;
+            secondServer = serverB; secondCreate = createB; secondPeerTemplate = peerB;
         }
         else
         {
-            firstServer = serverB; firstReq = reqB;
-            secondServer = serverA; secondReq = reqA;
+            firstServer = serverB; firstCreate = createB; firstPeerTemplate = peerB;
+            secondServer = serverA; secondCreate = createA; secondPeerTemplate = peerA;
         }
 
-        await sshClient.CreateWgInterfaceAsync(firstServer, settings, firstReq, ct);
+        var resFirst = await sshClient.CreateWgInterfaceAsync(firstServer, settings, firstCreate, ct);
+        if (string.IsNullOrWhiteSpace(resFirst.PublicKey))
+        {
+            await TryDeleteInterfaceAsync(firstServer, settings, firstCreate.InterfaceName);
+            throw new InvalidOperationException($"Сервер '{firstServer.Slug}' не вернул публичный ключ интерфейса '{firstCreate.InterfaceName}'.");
+        }
 
+        WgCreateResult resSecond;
         try
         {
-            await sshClient.CreateWgInterfaceAsync(secondServer, settings, secondReq, ct);
+            resSecond = await sshClient.CreateWgInterfaceAsync(secondServer, settings, secondCreate, ct);
+            if (string.IsNullOrWhiteSpace(resSecond.PublicKey))
+                throw new InvalidOperationException($"Сервер '{secondServer.Slug}' не вернул публичный ключ интерфейса '{secondCreate.InterfaceName}'.");
         }
         catch (Exception createEx)
         {
+            await RollbackInterfacesAsync(createEx, secondServer, firstServer, settings, (firstServer, firstCreate.InterfaceName), (secondServer, secondCreate.InterfaceName));
+            throw;
+        }
+
+        // Phase 2: attach peer on both sides using the real interface public keys from Phase 1
+        var firstPeer = new WgSetPeerRequest
+        {
+            InterfaceName = firstPeerTemplate.InterfaceName,
+            PeerPublicKey = resSecond.PublicKey!,
+            PeerIpv4Allowed = firstPeerTemplate.PeerIpv4Allowed,
+            PeerIpv6Allowed = firstPeerTemplate.PeerIpv6Allowed,
+            Endpoint = firstPeerTemplate.Endpoint,
+            KeepaliveSeconds = firstPeerTemplate.KeepaliveSeconds,
+            Transit = firstPeerTemplate.Transit
+        };
+        var secondPeer = new WgSetPeerRequest
+        {
+            InterfaceName = secondPeerTemplate.InterfaceName,
+            PeerPublicKey = resFirst.PublicKey!,
+            PeerIpv4Allowed = secondPeerTemplate.PeerIpv4Allowed,
+            PeerIpv6Allowed = secondPeerTemplate.PeerIpv6Allowed,
+            Endpoint = secondPeerTemplate.Endpoint,
+            KeepaliveSeconds = secondPeerTemplate.KeepaliveSeconds,
+            Transit = secondPeerTemplate.Transit
+        };
+
+        try
+        {
+            await sshClient.SetWgPeerAsync(firstServer, settings, firstPeer, ct);
+        }
+        catch (Exception peerEx)
+        {
+            await RollbackInterfacesAsync(peerEx, firstServer, secondServer, settings, (firstServer, firstCreate.InterfaceName), (secondServer, secondCreate.InterfaceName));
+            throw;
+        }
+
+        try
+        {
+            await sshClient.SetWgPeerAsync(secondServer, settings, secondPeer, ct);
+        }
+        catch (Exception peerEx)
+        {
+            await RollbackInterfacesAsync(peerEx, secondServer, firstServer, settings, (firstServer, firstCreate.InterfaceName), (secondServer, secondCreate.InterfaceName));
+            throw;
+        }
+
+        await UpdateLinuxServerWgPublicKeyAsync(firstServer, resFirst.PublicKey!, ct);
+        await UpdateLinuxServerWgPublicKeyAsync(secondServer, resSecond.PublicKey!, ct);
+
+        await tunnelRepo.UpsertAsync(tunnel, ct);
+    }
+
+    private async Task TryDeleteInterfaceAsync(Server server, AppSettings settings, string ifaceName)
+    {
+        try
+        {
+            await sshClient.DeleteWgInterfaceAsync(server, settings, ifaceName, CancellationToken.None);
+        }
+        catch
+        {
+            // best-effort cleanup
+        }
+    }
+
+    private async Task RollbackInterfacesAsync(
+        Exception originalEx,
+        Server failedServer,
+        Server otherServer,
+        AppSettings settings,
+        params (Server Server, string InterfaceName)[] toDelete)
+    {
+        var rollbackErrors = new List<string>();
+        foreach (var (srv, iface) in toDelete)
+        {
             try
             {
-                await sshClient.DeleteWgInterfaceAsync(firstServer, settings, firstReq.InterfaceName, CancellationToken.None);
+                await sshClient.DeleteWgInterfaceAsync(srv, settings, iface, CancellationToken.None);
             }
             catch (Exception rollbackEx)
             {
-                throw new InvalidOperationException(
-                    $"Ошибка на '{secondServer.Slug}': {createEx.Message}. Откат на '{firstServer.Slug}' также не удался: {rollbackEx.Message}",
-                    createEx);
+                rollbackErrors.Add($"{srv.Slug}:{iface} ({rollbackEx.Message})");
             }
-
-            throw new InvalidOperationException(
-                $"Ошибка на '{secondServer.Slug}': {createEx.Message}. Изменения на '{firstServer.Slug}' автоматически откачены.",
-                createEx);
         }
 
-        await tunnelRepo.UpsertAsync(tunnel, ct);
+        if (rollbackErrors.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Ошибка на '{failedServer.Slug}': {originalEx.Message}. Откат также не удался ({string.Join(", ", rollbackErrors)}).",
+                originalEx);
+        }
+
+        throw new InvalidOperationException(
+            $"Ошибка на '{failedServer.Slug}': {originalEx.Message}. Изменения на '{otherServer.Slug}' автоматически откачены.",
+            originalEx);
     }
 
     public async Task<List<string>> DeleteTunnelAsync(
@@ -281,18 +375,16 @@ public sealed class TunnelOrchestrator(
         return new TunnelPingSummary(taskV4.Result, taskV6.Result);
     }
 
-    private async Task<string> EnsureServerWgKeyAsync(Server server, AppSettings settings, CancellationToken ct)
+    private async Task UpdateLinuxServerWgPublicKeyAsync(Server server, string publicKey, CancellationToken ct)
     {
-        var ensured = await sshClient.EnsureWgKeyAsync(server, settings, ct);
-        if (string.IsNullOrWhiteSpace(ensured.PublicKey))
-            throw new InvalidOperationException($"Сервер '{server.Slug}' не вернул публичный WireGuard-ключ.");
+        if (server.Backend != ServerBackend.Linux || string.IsNullOrWhiteSpace(publicKey))
+            return;
 
-        if (!string.Equals(server.WgPublicKey, ensured.PublicKey, StringComparison.Ordinal))
+        var trimmed = publicKey.Trim();
+        if (!string.Equals(server.WgPublicKey, trimmed, StringComparison.Ordinal))
         {
-            server.WgPublicKey = ensured.PublicKey;
-            await serverRepo.UpdateWgPublicKeyAsync(server.Id, ensured.PublicKey, ct);
+            server.WgPublicKey = trimmed;
+            await serverRepo.UpdateWgPublicKeyAsync(server.Id, trimmed, ct);
         }
-
-        return ensured.PublicKey;
     }
 }

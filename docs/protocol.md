@@ -17,7 +17,7 @@ Contract between the desktop client (`AwgTunnels.Core` / `AwgTunnels.UI`) and th
 
 ---
 
-## Commands (Implemented in `0.8.0`)
+## Commands (Implemented in `0.9.0`)
 
 ### `--version` / `-v`
 Prints `awg-master <version>`.
@@ -31,7 +31,7 @@ Collects host metadata, installed tool availability, and the server's WireGuard 
 ```json
 {
   "ok": true,
-  "version": "0.8.0",
+  "version": "0.9.0",
   "hostname": "de1",
   "os": "Ubuntu 24.04.5 LTS",
   "kernel": "6.8.0-45-generic",
@@ -58,8 +58,8 @@ Downloads `scripts/awg-master.sh` from GitHub, strips `\r`, checks `#!` shebang,
 ```json
 {
   "ok": true,
-  "previous_version": "0.7.0",
-  "new_version": "0.8.0"
+  "previous_version": "0.8.0",
+  "new_version": "0.9.0"
 }
 ```
 
@@ -77,7 +77,9 @@ Ensures the server has a single shared WireGuard private key at `/etc/wireguard/
 ### `wg create [options] --json`
 Requires `wireguard-tools` (`wg` and `wg-quick`) to be installed by the user (does **not** auto-install). Creates `/etc/wireguard/<iface>.conf` (`0600`), runs `wg-quick up <iface>` (removing the config if startup fails), and enables `wg-quick@<iface>`.
 
-Options: `--iface`, `--ipv4`, `--ipv6`, `--peer-pubkey`, `--peer-ipv4`, `--peer-ipv6`, `[--listen-port]`, `[--endpoint]`, `[--keepalive]`, `[--transit]`, `[--force]`, `[--json]`.
+Options: `--iface`, `--ipv4`, `--ipv6`, `[--peer-pubkey]`, `[--peer-ipv4]`, `[--peer-ipv6]`, `[--listen-port]`, `[--endpoint]`, `[--keepalive]`, `[--transit]`, `[--force]`, `[--json]`.
+
+When `--peer-pubkey` is omitted, only the `[Interface]` section is written and brought up so the caller can read the interface's real `public_key` before attaching the peer via `wg set-peer` (used for uniform two-phase tunnel creation across Linux and MikroTik).
 
 When `--transit` is specified, `Table = off` is added to `[Interface]` and `AllowedIPs = 0.0.0.0/0, ::/0` is set in `[Peer]` (`--peer-ipv4`/`--peer-ipv6` become optional). Local `/30` and `/126` kernel routes from `Address` remain in `main`, so server-to-server `ping` and `iperf3` continue working.
 
@@ -88,6 +90,18 @@ When `--transit` is specified, `Table = off` is added to `[Interface]` and `Allo
   "listen_port": 51820,
   "public_key": "xK9a...=",
   "transit": false
+}
+```
+
+### `wg set-peer --iface <name> --peer-pubkey <key> [--peer-ipv4 <cidr>] [--peer-ipv6 <cidr>] [--endpoint <host:port>] [--keepalive <sec>] [--transit] --json`
+Replaces the `[Peer]` section of an existing WireGuard interface and applies it live via `wg syncconf` (added in `0.9.0`). Rolls back the previous config if `wg syncconf` / `wg-quick up` fails.
+
+```json
+{
+  "ok": true,
+  "iface": "wg-nl1-4o1",
+  "peer_public_key": "mP2q...=",
+  "reloaded_live": true
 }
 ```
 
@@ -321,7 +335,8 @@ Parses `awg show all dump` into JSON **without** exposing private keys. Because 
 For `ServerBackend.MikroTik`, the client connects via SSH to a Gentoo Linux relay host and executes `/usr/local/sbin/awg-master-mikrotik` (`root:root`, `0700`, Python 3.12+ stdlib only, no `venv`).
 
 - Reads MikroTik plain HTTP REST API credentials from `/etc/awg-tunnels/mikrotik.conf` (`root:root`, `0600`).
-- Implements the same CLI/JSON contract for `status`, `info`, `self-update`, `wg key-ensure|create|set-transit|ingress-sync|delete|status`, `route sync|apply|status|clear`, and `ping`.
+- Implements the same CLI/JSON contract for `status`, `info`, `self-update`, `wg key-ensure|create|set-peer|set-transit|ingress-sync|delete|status`, `route sync|apply|status|clear`, and `ping`.
+- `info --json` only returns `wg_public_key` from interfaces tagged `awg-tunnels:...` (never unmanaged user interfaces).
 - Tags every created RouterOS object with `comment="awg-tunnels:..."` so existing router rules are never modified or deleted.
 - `info --json` returns `"platform": "mikrotik"` with `tools.awg = false`, `tools.awg_quick = false`, `tools.iperf3 = false`.
 - `awg *` and `iperf3-*` return JSON errors (`"ok": false`).

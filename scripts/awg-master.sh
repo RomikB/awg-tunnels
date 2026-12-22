@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_VERSION="0.8.0"
+readonly SCRIPT_VERSION="0.9.0"
 readonly SELF_PATH="/usr/local/sbin/awg-master"
 readonly DEFAULT_REPO="RomikB/awg-tunnels"
 readonly DEFAULT_REF="main"
@@ -41,7 +41,8 @@ Commands:
                          Download, validate (bash -n), and replace /usr/local/sbin/awg-master
   wg key-ensure [--json] Ensure server WireGuard keypair exists and return public key
   wg create [options]    Create /etc/wireguard/<iface>.conf, bring up & enable wg-quick@<iface>
-                         Supports --transit (Table = off, AllowedIPs = 0.0.0.0/0, ::/0)
+                         Supports --transit and optional --peer-pubkey (two-phase setup with wg set-peer)
+  wg set-peer [options]  Replace [Peer] section on an existing WireGuard interface (live wg syncconf)
   wg set-transit --iface <name> --enabled true|false [--peer-ipv4 <cidr>] [--peer-ipv6 <cidr>] [--json]
                          Toggle transit mode on an existing WireGuard interface
   wg ingress-sync --iface <name> --ipv4 <gw/24> --ipv6 <gw/64> --listen-port <port> [--peers-b64 <b64>|--peers-stdin] [--json]
@@ -516,10 +517,12 @@ cmd_wg_create() {
     validate_iface "$iface" || json_fail "$json_mode" "invalid interface name: '$iface'"
     [ -n "$ipv4" ] || json_fail "$json_mode" "--ipv4 is required"
     [ -n "$ipv6" ] || json_fail "$json_mode" "--ipv6 is required"
-    [ -n "$peer_pubkey" ] || json_fail "$json_mode" "--peer-pubkey is required"
-    if [ "$transit" -eq 0 ]; then
-        [ -n "$peer_ipv4" ] || json_fail "$json_mode" "--peer-ipv4 is required"
-        [ -n "$peer_ipv6" ] || json_fail "$json_mode" "--peer-ipv6 is required"
+    if [ -n "$peer_pubkey" ]; then
+        validate_pubkey "$peer_pubkey" || json_fail "$json_mode" "invalid --peer-pubkey"
+        if [ "$transit" -eq 0 ]; then
+            [ -n "$peer_ipv4" ] || json_fail "$json_mode" "--peer-ipv4 is required"
+            [ -n "$peer_ipv6" ] || json_fail "$json_mode" "--peer-ipv6 is required"
+        fi
     fi
 
     if [ -n "$listen_port" ]; then
@@ -564,15 +567,17 @@ cmd_wg_create() {
         if [ "$transit" -eq 1 ]; then
             echo "Table = off"
         fi
-        echo ""
-        echo "[Peer]"
-        echo "PublicKey = ${peer_pubkey}"
-        echo "AllowedIPs = ${allowed_ips}"
-        if [ -n "$endpoint" ]; then
-            echo "Endpoint = ${endpoint}"
-        fi
-        if [ -n "$keepalive" ] && [ "$keepalive" -gt 0 ]; then
-            echo "PersistentKeepalive = ${keepalive}"
+        if [ -n "$peer_pubkey" ]; then
+            echo ""
+            echo "[Peer]"
+            echo "PublicKey = ${peer_pubkey}"
+            echo "AllowedIPs = ${allowed_ips}"
+            if [ -n "$endpoint" ]; then
+                echo "Endpoint = ${endpoint}"
+            fi
+            if [ -n "$keepalive" ] && [ "$keepalive" -gt 0 ]; then
+                echo "PersistentKeepalive = ${keepalive}"
+            fi
         fi
     } > "$conf_path"
     chown root:root "$conf_path"
@@ -604,6 +609,128 @@ cmd_wg_create() {
         echo "listen_port=${actual_port}"
         echo "public_key=${ENSURED_PUBKEY}"
         echo "transit=${transit_json}"
+    fi
+}
+
+cmd_wg_set_peer() {
+    local iface="" peer_pubkey="" peer_ipv4="" peer_ipv6="" endpoint="" keepalive="0" transit=0 json_mode=0
+
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --iface)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--iface requires a value"
+                iface="$2"; shift 2 ;;
+            --peer-pubkey)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--peer-pubkey requires a value"
+                peer_pubkey="$2"; shift 2 ;;
+            --peer-ipv4)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--peer-ipv4 requires a value"
+                peer_ipv4="$2"; shift 2 ;;
+            --peer-ipv6)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--peer-ipv6 requires a value"
+                peer_ipv6="$2"; shift 2 ;;
+            --endpoint)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--endpoint requires a value"
+                endpoint="$2"; shift 2 ;;
+            --keepalive)
+                [ "$#" -ge 2 ] || json_fail "$json_mode" "--keepalive requires a value"
+                keepalive="$2"; shift 2 ;;
+            --transit)
+                transit=1; shift ;;
+            --json)
+                json_mode=1; shift ;;
+            *)
+                json_fail "$json_mode" "unknown option: $1" ;;
+        esac
+    done
+
+    command -v wg >/dev/null 2>&1 && command -v wg-quick >/dev/null 2>&1 \
+        || json_fail "$json_mode" "wireguard-tools (wg/wg-quick) is not installed"
+    validate_iface "$iface" || json_fail "$json_mode" "invalid interface name: '$iface'"
+    validate_pubkey "$peer_pubkey" || json_fail "$json_mode" "invalid or missing --peer-pubkey"
+    if [ "$transit" -eq 0 ]; then
+        validate_cidr_v4 "$peer_ipv4" || json_fail "$json_mode" "valid --peer-ipv4 is required"
+        validate_cidr_v6 "$peer_ipv6" || json_fail "$json_mode" "valid --peer-ipv6 is required"
+    fi
+    if [ -n "$endpoint" ]; then
+        validate_endpoint "$endpoint" || json_fail "$json_mode" "invalid --endpoint: '$endpoint'"
+    fi
+    if [ -n "$keepalive" ] && ! is_uint "$keepalive"; then
+        json_fail "$json_mode" "invalid --keepalive: '$keepalive'"
+    fi
+
+    local conf_path="${WG_DIR}/${iface}.conf"
+    [ -f "$conf_path" ] || json_fail "$json_mode" "interface config not found: ${conf_path}"
+
+    local allowed_ips="0.0.0.0/0, ::/0"
+    if [ "$transit" -eq 0 ]; then
+        allowed_ips="${peer_ipv4}, ${peer_ipv6}"
+    fi
+
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp_dir'" RETURN
+
+    local bak_conf="${tmp_dir}/bak.conf"
+    local new_conf="${tmp_dir}/new.conf"
+    cp -p "$conf_path" "$bak_conf"
+
+    awk '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            trimmed = line
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", trimmed)
+            if (trimmed == "[Peer]") exit
+            print line
+        }
+    ' "$bak_conf" > "$new_conf"
+
+    {
+        echo ""
+        echo "[Peer]"
+        echo "PublicKey = ${peer_pubkey}"
+        echo "AllowedIPs = ${allowed_ips}"
+        if [ -n "$endpoint" ]; then
+            echo "Endpoint = ${endpoint}"
+        fi
+        if [ -n "$keepalive" ] && [ "$keepalive" -gt 0 ]; then
+            echo "PersistentKeepalive = ${keepalive}"
+        fi
+    } >> "$new_conf"
+    chmod 0600 "$new_conf"
+
+    install -o root -g root -m 0600 "$new_conf" "$conf_path"
+
+    local reloaded_live=false
+    if command -v ip >/dev/null 2>&1 && ip link show dev "$iface" >/dev/null 2>&1; then
+        local strip_file="${tmp_dir}/stripped.conf"
+        local sync_err=""
+        if wg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err" && wg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+            reloaded_live=true
+        else
+            sync_err="$(cat "${tmp_dir}/strip.err" "${tmp_dir}/sync.err" 2>/dev/null | tr '\r\n' ' ' || true)"
+            install -o root -g root -m 0600 "$bak_conf" "$conf_path"
+            json_fail "$json_mode" "wg syncconf ${iface} failed: ${sync_err}"
+        fi
+    else
+        local up_output=""
+        if ! up_output="$(wg-quick up "$iface" 2>&1)"; then
+            install -o root -g root -m 0600 "$bak_conf" "$conf_path"
+            json_fail "$json_mode" "wg-quick up ${iface} failed: ${up_output}"
+        fi
+    fi
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{"ok":true,"iface":"%s","peer_public_key":"%s","reloaded_live":%s}\n' \
+            "$(json_escape "$iface")" \
+            "$(json_escape "$peer_pubkey")" \
+            "$reloaded_live"
+    else
+        echo "iface=${iface}"
+        echo "peer_public_key=${peer_pubkey}"
+        echo "reloaded_live=${reloaded_live}"
     fi
 }
 
@@ -1105,6 +1232,9 @@ cmd_wg() {
             ;;
         create)
             cmd_wg_create "$@"
+            ;;
+        set-peer)
+            cmd_wg_set_peer "$@"
             ;;
         set-transit)
             cmd_wg_set_transit "$@"

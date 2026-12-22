@@ -82,7 +82,9 @@ public sealed partial class IngressClientEditorViewModel : ObservableObject
         _nodeAwg = IsAmneziaWg ? AwgObfuscationParams.TryParse(node.AwgParamsJson) : null;
         IsAwg31 = IsAmneziaWg && _nodeAwg?.Version == AwgVersion.V3_1;
 
-        var serverPub = node.Protocol == TunnelProtocol.AmneziaWg ? server.AwgPublicKey : server.WgPublicKey;
+        var serverPub = !string.IsNullOrWhiteSpace(node.PublicKey)
+            ? node.PublicKey
+            : (node.Protocol == TunnelProtocol.AmneziaWg ? server.AwgPublicKey : server.WgPublicKey);
         HasServerPublicKey = !string.IsNullOrWhiteSpace(serverPub);
         ServerPublicKeyDisplay = HasServerPublicKey
             ? serverPub!.Trim()

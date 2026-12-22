@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-SCRIPT_VERSION = "0.8.0"
+SCRIPT_VERSION = "0.9.0"
 SELF_PATH = "/usr/local/sbin/awg-master-mikrotik"
 DEFAULT_REPO = "RomikB/awg-tunnels"
 DEFAULT_REF = "main"
@@ -395,9 +395,9 @@ def detect_default_wan(client: RouterOsClient, ipv6: bool) -> str | None:
 
 def get_primary_wg_pubkey(client: RouterOsClient) -> str | None:
     ifaces = client.get("interface/wireguard") or []
-    managed = [i for i in ifaces if is_managed_comment(i.get("comment"))]
-    pool = managed if managed else ifaces
-    for iface in pool:
+    for iface in ifaces:
+        if not is_managed_comment(iface.get("comment")):
+            continue
         pub = (iface.get("public-key") or "").strip()
         if pub:
             return pub
@@ -638,10 +638,11 @@ def cmd_wg_create(args: list[str]) -> None:
         json_fail(json_mode, f"invalid interface name: '{iface}'")
     if not validate_cidr(ipv4, 4) or not validate_cidr(ipv6, 6):
         json_fail(json_mode, "valid --ipv4 and --ipv6 CIDRs are required")
-    if not validate_pubkey(peer_pubkey):
-        json_fail(json_mode, "invalid --peer-pubkey")
-    if not transit and (not validate_cidr(peer_ipv4, 4) or not validate_cidr(peer_ipv6, 6)):
-        json_fail(json_mode, "--peer-ipv4 and --peer-ipv6 are required unless --transit is set")
+    if peer_pubkey:
+        if not validate_pubkey(peer_pubkey):
+            json_fail(json_mode, "invalid --peer-pubkey")
+        if not transit and (not validate_cidr(peer_ipv4, 4) or not validate_cidr(peer_ipv6, 6)):
+            json_fail(json_mode, "--peer-ipv4 and --peer-ipv6 are required unless --transit is set")
 
     listen_port: int | None = None
     if listen_port_s:
@@ -670,6 +671,73 @@ def cmd_wg_create(args: list[str]) -> None:
         if is_managed_comment(p.get("comment")):
             client.delete(f"interface/wireguard/peers/{p['.id']}")
 
+    if peer_pubkey:
+        allowed = ["0.0.0.0/0", "::/0"] if transit else [peer_ipv4, peer_ipv6]
+        peer_payload = build_peer_payload(
+            iface,
+            {
+                "public_key": peer_pubkey,
+                "allowed_ips": allowed,
+                "endpoint": endpoint,
+                "keepalive": keepalive,
+                "psk": None,
+            },
+        )
+        client.put("interface/wireguard/peers", peer_payload)
+
+    actual_port = int(wg_obj.get("listen-port") or listen_port or 0)
+    pub = (wg_obj.get("public-key") or "").strip()
+    json_ok(
+        json_mode,
+        {"iface": iface, "listen_port": actual_port, "public_key": pub, "transit": transit},
+        [f"created={iface}", f"listen_port={actual_port}", f"public_key={pub}", f"transit={str(transit).lower()}"],
+    )
+
+
+def cmd_wg_set_peer(args: list[str]) -> None:
+    json_mode = "--json" in args
+    try:
+        opts, flags = parse_opts(args)
+    except ValueError as exc:
+        json_fail(json_mode, str(exc))
+        return
+
+    iface = opts.get("--iface", "")
+    peer_pubkey = opts.get("--peer-pubkey", "")
+    peer_ipv4 = opts.get("--peer-ipv4", "")
+    peer_ipv6 = opts.get("--peer-ipv6", "")
+    endpoint_s = opts.get("--endpoint", "")
+    keepalive_s = opts.get("--keepalive", "0")
+    transit = "--transit" in flags
+
+    if not validate_iface(iface):
+        json_fail(json_mode, f"invalid interface name: '{iface}'")
+    if not validate_pubkey(peer_pubkey):
+        json_fail(json_mode, "invalid or missing --peer-pubkey")
+    if not transit and (not validate_cidr(peer_ipv4, 4) or not validate_cidr(peer_ipv6, 6)):
+        json_fail(json_mode, "valid --peer-ipv4 and --peer-ipv6 are required unless --transit is set")
+
+    endpoint = parse_endpoint(endpoint_s) if endpoint_s else None
+    if endpoint_s and endpoint is None:
+        json_fail(json_mode, f"invalid endpoint: '{endpoint_s}'")
+    if keepalive_s and not keepalive_s.isdigit():
+        json_fail(json_mode, f"invalid keepalive: '{keepalive_s}'")
+    keepalive = int(keepalive_s) if keepalive_s else 0
+
+    cfg = RouterOsConfig()
+    client = RouterOsClient(cfg)
+
+    existing_ifaces = [
+        i for i in (client.get("interface/wireguard", {"name": iface}) or [])
+        if is_managed_comment(i.get("comment"))
+    ]
+    if not existing_ifaces:
+        json_fail(json_mode, f"managed WireGuard interface not found: '{iface}'")
+
+    for p in client.get("interface/wireguard/peers", {"interface": iface}) or []:
+        if is_managed_comment(p.get("comment")):
+            client.delete(f"interface/wireguard/peers/{p['.id']}")
+
     allowed = ["0.0.0.0/0", "::/0"] if transit else [peer_ipv4, peer_ipv6]
     peer_payload = build_peer_payload(
         iface,
@@ -683,12 +751,10 @@ def cmd_wg_create(args: list[str]) -> None:
     )
     client.put("interface/wireguard/peers", peer_payload)
 
-    actual_port = int(wg_obj.get("listen-port") or listen_port or 0)
-    pub = (wg_obj.get("public-key") or "").strip()
     json_ok(
         json_mode,
-        {"iface": iface, "listen_port": actual_port, "public_key": pub, "transit": transit},
-        [f"created={iface}", f"listen_port={actual_port}", f"public_key={pub}", f"transit={str(transit).lower()}"],
+        {"iface": iface, "peer_public_key": peer_pubkey, "reloaded_live": True},
+        [f"iface={iface}", f"peer_public_key={peer_pubkey}", "reloaded_live=true"],
     )
 
 
@@ -1253,6 +1319,8 @@ def main(argv: list[str]) -> None:
                 cmd_wg_key_ensure(sub_args)
             elif sub == "create":
                 cmd_wg_create(sub_args)
+            elif sub == "set-peer":
+                cmd_wg_set_peer(sub_args)
             elif sub == "set-transit":
                 cmd_wg_set_transit(sub_args)
             elif sub == "ingress-sync":

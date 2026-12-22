@@ -108,15 +108,27 @@ public sealed class TunnelOrchestratorAndRepoTests : IDisposable
         await orch.CreateTunnelAsync(draft, sA, sB, settings);
 
         Assert.Equal(2, fake.CreatedCalls.Count);
-        Assert.Equal("nl1", fake.CreatedCalls[0].Slug); // listener first
+        Assert.Equal("nl1", fake.CreatedCalls[0].Slug); // listener interface first (no peer yet)
         Assert.Equal(draft.ListenPort, fake.CreatedCalls[0].Request.ListenPort);
+        Assert.Null(fake.CreatedCalls[0].Request.PeerPublicKey);
         Assert.Null(fake.CreatedCalls[0].Request.Endpoint);
 
-        Assert.Equal("de1", fake.CreatedCalls[1].Slug); // initiator second
+        Assert.Equal("de1", fake.CreatedCalls[1].Slug); // initiator interface second (no peer yet)
         Assert.Null(fake.CreatedCalls[1].Request.ListenPort);
-        Assert.Equal($"2.2.2.2:{draft.ListenPort}", fake.CreatedCalls[1].Request.Endpoint);
-        Assert.Equal($"{draft.Ipv4BHost}/32", fake.CreatedCalls[1].Request.PeerIpv4Allowed);
-        Assert.Equal($"{draft.Ipv6BHost}/128", fake.CreatedCalls[1].Request.PeerIpv6Allowed);
+        Assert.Null(fake.CreatedCalls[1].Request.PeerPublicKey);
+
+        Assert.Equal(2, fake.SetPeerCalls.Count);
+        Assert.Equal("nl1", fake.SetPeerCalls[0].Slug);
+        Assert.Equal("pub-de1-wg-nl1-4o1=", fake.SetPeerCalls[0].Request.PeerPublicKey);
+        Assert.Equal($"{draft.Ipv4AHost}/32", fake.SetPeerCalls[0].Request.PeerIpv4Allowed);
+        Assert.Equal($"{draft.Ipv6AHost}/128", fake.SetPeerCalls[0].Request.PeerIpv6Allowed);
+        Assert.Null(fake.SetPeerCalls[0].Request.Endpoint);
+
+        Assert.Equal("de1", fake.SetPeerCalls[1].Slug);
+        Assert.Equal("pub-nl1-wg-de1-4i1=", fake.SetPeerCalls[1].Request.PeerPublicKey);
+        Assert.Equal($"2.2.2.2:{draft.ListenPort}", fake.SetPeerCalls[1].Request.Endpoint);
+        Assert.Equal($"{draft.Ipv4BHost}/32", fake.SetPeerCalls[1].Request.PeerIpv4Allowed);
+        Assert.Equal($"{draft.Ipv6BHost}/128", fake.SetPeerCalls[1].Request.PeerIpv6Allowed);
 
         Assert.Single(await _tunnelRepo.GetAllAsync());
         Assert.Empty(fake.DeletedCalls);
@@ -140,9 +152,30 @@ public sealed class TunnelOrchestratorAndRepoTests : IDisposable
             orch.CreateTunnelAsync(draft, sA, sB, settings));
 
         Assert.Contains("откачены", ex.Message);
-        Assert.Single(fake.DeletedCalls);
-        Assert.Equal("nl1", fake.DeletedCalls[0].Slug);
-        Assert.Equal(draft.InterfaceB, fake.DeletedCalls[0].Iface);
+        Assert.Contains(fake.DeletedCalls, d => d.Slug == "nl1" && d.Iface == draft.InterfaceB);
+        Assert.Empty(await _tunnelRepo.GetAllAsync());
+    }
+
+    [Fact]
+    public async Task CreateTunnelAsync_SetPeerFails_RollsBackBothSides()
+    {
+        await _db.InitializeAsync();
+        var sA = new Server { Slug = "de1", Name = "DE", Ipv4Address = "1.1.1.1" };
+        var sB = new Server { Slug = "mt1", Name = "MT", Ipv4Address = "2.2.2.2", SshHost = "1.1.1.1", Backend = ServerBackend.MikroTik };
+        await _serverRepo.UpsertAsync(sA);
+        await _serverRepo.UpsertAsync(sB);
+
+        var settings = await _settingsRepo.GetAsync();
+        var fake = new FakeSshMasterClient { FailSetPeerOnSlug = "de1" };
+        var orch = new TunnelOrchestrator(fake, _serverRepo, _tunnelRepo);
+        var draft = TunnelOrchestrator.BuildDraft(sA, sB, TunnelDirection.AToB, TransportAddressFamily.Ipv4, settings, []);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orch.CreateTunnelAsync(draft, sA, sB, settings));
+
+        Assert.Contains("откачены", ex.Message);
+        Assert.Contains(fake.DeletedCalls, d => d.Slug == "mt1" && d.Iface == draft.InterfaceB);
+        Assert.Contains(fake.DeletedCalls, d => d.Slug == "de1" && d.Iface == draft.InterfaceA);
         Assert.Empty(await _tunnelRepo.GetAllAsync());
     }
 
@@ -151,7 +184,9 @@ public sealed class TunnelOrchestratorAndRepoTests : IDisposable
         public event Action<CommandLogEntry>? CommandLogged { add { } remove { } }
 
         public string? FailCreateOnSlug { get; set; }
+        public string? FailSetPeerOnSlug { get; set; }
         public List<(string Slug, WgCreateRequest Request)> CreatedCalls { get; } = [];
+        public List<(string Slug, WgSetPeerRequest Request)> SetPeerCalls { get; } = [];
         public List<(string Slug, string Iface)> DeletedCalls { get; } = [];
 
         public Task<ServerInfoResult> ProbeServerAsync(Server server, AppSettings settings, CancellationToken ct = default) =>
@@ -174,7 +209,22 @@ public sealed class TunnelOrchestratorAndRepoTests : IDisposable
                 Ok = true,
                 InterfaceName = request.InterfaceName,
                 ListenPort = request.ListenPort ?? 0,
-                PublicKey = $"pub-{server.Slug}="
+                PublicKey = $"pub-{server.Slug}-{request.InterfaceName}="
+            });
+        }
+
+        public Task<WgSetPeerResult> SetWgPeerAsync(Server server, AppSettings settings, WgSetPeerRequest request, CancellationToken ct = default)
+        {
+            SetPeerCalls.Add((server.Slug, request));
+            if (server.Slug == FailSetPeerOnSlug)
+                throw new InvalidOperationException("simulated set-peer failure");
+
+            return Task.FromResult(new WgSetPeerResult
+            {
+                Ok = true,
+                InterfaceName = request.InterfaceName,
+                PeerPublicKey = request.PeerPublicKey,
+                ReloadedLive = true
             });
         }
 

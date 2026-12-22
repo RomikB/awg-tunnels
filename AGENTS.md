@@ -16,12 +16,12 @@
 .gitattributes                  # *.sh text eol=lf
 AGENTS.md / README.md
 docs/
-├── protocol.md                 # CLI/JSON контракт awg-master v0.8.0 и адресация
+├── protocol.md                 # CLI/JSON контракт awg-master v0.9.0 и адресация
 └── ingress-and-routing-plan.md # Архитектура ingress и L3 PBR (Вариант 2Б)
 scripts/
 ├── init.sh                     # Разовый bootstrap от root + опциональная установка утилит (Ubuntu)
 ├── init-mikrotik.sh            # Bootstrap Gentoo-посредника для MikroTik REST API (без SSL/пакетов)
-├── awg-master.sh               # Мастер-скрипт v0.8.0 -> /usr/local/sbin/awg-master (0700)
+├── awg-master.sh               # Мастер-скрипт v0.9.0 -> /usr/local/sbin/awg-master (0700)
 └── awg-master-mikrotik.py      # Python 3.12+ (stdlib) агент MikroTik -> /usr/local/sbin/awg-master-mikrotik (0700)
 src/
 ├── AwgTunnels.sln
@@ -56,7 +56,8 @@ SQLite БД: `%LOCALAPPDATA%\AwgTunnels\awg-tunnels.db` (Windows) или `LocalA
 - `AllowedIPs`: узкие адреса соседа в обычном режиме; при `IsTransit = true` — `Table = off` и `AllowedIPs = 0.0.0.0/0, ::/0` (kernel-маршруты `/30`, `/126` остаются в `main`).
 - Внешний `Endpoint` строгий, без скрытого fallback (`IPv4` / `IPv6` / `Домен`).
 - Имя интерфейса (≤ 15 символов): `<proto>-<peer_slug>-<af><dir><idx>` (`wg`/`awg`, slug `^[a-z][a-z0-9]{1,4}$`, `4`/`6`/`d`, `o`/`i`/`b`, `1..`).
-- Создание туннеля транзакционное: сначала слушатель, затем инициатор (с откатом при ошибке).
+- Создание туннеля транзакционное, двухфазное (единообразно для Linux и MikroTik): сначала `wg create` без пира на обеих сторонах (слушатель первым) для получения реального `public_key` каждого интерфейса, затем `wg set-peer` (с откатом обоих интерфейсов при ошибке).
+- Для входных узлов реальный `public_key` интерфейса сохраняется в `IngressNode.PublicKey` и используется в `ClientConfigBuilder` / UI (с fallback на `Server.WgPublicKey` / `AwgPublicKey`).
 
 ### Ingress и маршрутизация (Вариант 2Б)
 - Имя входного интерфейса: `<proto>-in-<N>` (`wg-in-1`, `awg-in-1`, ≤ 15 символов). Поддерживаются входящие hub-узлы (`InboundListener`) и обратные 1-к-1 узлы (`OutboundInitiator`, `ListenPort = 0`, 1 пир с внешним `PublicKey` и `RemoteEndpoint`; для AWG на сервер передаются `Jc/Jmin/Jmax` и `I1..I5`, без `DisableCookies`).

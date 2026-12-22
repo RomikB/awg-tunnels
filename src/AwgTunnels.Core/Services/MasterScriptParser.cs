@@ -22,6 +22,9 @@ public static class MasterScriptParser
     public static WgCreateResult ParseWgCreate(string output) =>
         Deserialize<WgCreateResult>(output, "wg create");
 
+    public static WgSetPeerResult ParseWgSetPeer(string output) =>
+        Deserialize<WgSetPeerResult>(output, "wg set-peer");
+
     public static WgSetTransitResult ParseWgSetTransit(string output) =>
         Deserialize<WgSetTransitResult>(output, "wg set-transit");
 

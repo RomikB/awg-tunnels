@@ -140,8 +140,8 @@ public sealed class IngressOrchestrator(
         WgIngressSyncResult? syncResult = null;
         if (node.IsEnabled)
         {
-            await EnsureServerKeyAsync(node.Protocol, server, settings, ct);
             syncResult = await PushNodeConfigAsync(node, clientsToPush, server, settings, ct);
+            await PersistInterfacePublicKeyAsync(node, server, syncResult.PublicKey, ct);
         }
         else
         {
@@ -174,9 +174,13 @@ public sealed class IngressOrchestrator(
 
         try
         {
-            await EnsureServerKeyAsync(node.Protocol, server, settings, ct);
             var clients = await ingressRepo.GetClientsByNodeAsync(node.Id, ct);
-            return await PushNodeConfigAsync(node, clients, server, settings, ct);
+            var syncResult = await PushNodeConfigAsync(node, clients, server, settings, ct);
+            var prevNodePub = node.PublicKey;
+            await PersistInterfacePublicKeyAsync(node, server, syncResult.PublicKey, ct);
+            if (!string.Equals(prevNodePub, node.PublicKey, StringComparison.Ordinal))
+                await ingressRepo.UpsertNodeAsync(node, ct);
+            return syncResult;
         }
         catch
         {
@@ -295,37 +299,33 @@ public sealed class IngressOrchestrator(
             ? sshClient.DeleteAwgInterfaceAsync(server, settings, ifaceName, ct)
             : sshClient.DeleteWgInterfaceAsync(server, settings, ifaceName, ct);
 
-    private async Task<string> EnsureServerKeyAsync(
-        TunnelProtocol protocol,
+    private async Task PersistInterfacePublicKeyAsync(
+        IngressNode node,
         Server server,
-        AppSettings settings,
+        string? publicKey,
         CancellationToken ct)
     {
-        if (protocol == TunnelProtocol.AmneziaWg)
-        {
-            var ensured = await sshClient.EnsureAwgKeyAsync(server, settings, ct);
-            if (string.IsNullOrWhiteSpace(ensured.PublicKey))
-                throw new InvalidOperationException($"Сервер '{server.Slug}' не вернул публичный AmneziaWG-ключ.");
+        if (string.IsNullOrWhiteSpace(publicKey))
+            return;
 
-            if (!string.Equals(server.AwgPublicKey, ensured.PublicKey, StringComparison.Ordinal))
+        var trimmed = publicKey.Trim();
+        node.PublicKey = trimmed;
+
+        if (node.Protocol == TunnelProtocol.AmneziaWg)
+        {
+            if (!string.Equals(server.AwgPublicKey, trimmed, StringComparison.Ordinal))
             {
-                server.AwgPublicKey = ensured.PublicKey;
-                await serverRepo.UpdateAwgPublicKeyAsync(server.Id, ensured.PublicKey, ct);
+                server.AwgPublicKey = trimmed;
+                await serverRepo.UpdateAwgPublicKeyAsync(server.Id, trimmed, ct);
             }
-            return ensured.PublicKey;
         }
-        else
+        else if (server.Backend == ServerBackend.Linux)
         {
-            var ensured = await sshClient.EnsureWgKeyAsync(server, settings, ct);
-            if (string.IsNullOrWhiteSpace(ensured.PublicKey))
-                throw new InvalidOperationException($"Сервер '{server.Slug}' не вернул публичный WireGuard-ключ.");
-
-            if (!string.Equals(server.WgPublicKey, ensured.PublicKey, StringComparison.Ordinal))
+            if (!string.Equals(server.WgPublicKey, trimmed, StringComparison.Ordinal))
             {
-                server.WgPublicKey = ensured.PublicKey;
-                await serverRepo.UpdateWgPublicKeyAsync(server.Id, ensured.PublicKey, ct);
+                server.WgPublicKey = trimmed;
+                await serverRepo.UpdateWgPublicKeyAsync(server.Id, trimmed, ct);
             }
-            return ensured.PublicKey;
         }
     }
 }

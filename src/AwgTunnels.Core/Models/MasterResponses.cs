@@ -103,14 +103,43 @@ public sealed class WgCreateRequest
     public required string InterfaceName { get; init; }
     public required string LocalIpv4Cidr { get; init; }
     public required string LocalIpv6Cidr { get; init; }
-    public required string PeerPublicKey { get; init; }
-    public required string PeerIpv4Allowed { get; init; }
-    public required string PeerIpv6Allowed { get; init; }
+    public string? PeerPublicKey { get; init; }
+    public string? PeerIpv4Allowed { get; init; }
+    public string? PeerIpv6Allowed { get; init; }
     public int? ListenPort { get; init; }
     public string? Endpoint { get; init; }
     public int KeepaliveSeconds { get; init; } = 25;
     public bool Transit { get; init; }
     public bool Force { get; init; }
+}
+
+public sealed class WgSetPeerRequest
+{
+    public required string InterfaceName { get; init; }
+    public required string PeerPublicKey { get; init; }
+    public string? PeerIpv4Allowed { get; init; }
+    public string? PeerIpv6Allowed { get; init; }
+    public string? Endpoint { get; init; }
+    public int KeepaliveSeconds { get; init; }
+    public bool Transit { get; init; }
+}
+
+public sealed class WgSetPeerResult
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; set; }
+
+    [JsonPropertyName("iface")]
+    public string? InterfaceName { get; set; }
+
+    [JsonPropertyName("peer_public_key")]
+    public string? PeerPublicKey { get; set; }
+
+    [JsonPropertyName("reloaded_live")]
+    public bool ReloadedLive { get; set; }
 }
 
 public sealed class WgCreateResult

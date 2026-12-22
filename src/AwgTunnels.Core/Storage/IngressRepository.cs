@@ -38,12 +38,12 @@ public sealed class IngressRepository(AppDatabase db)
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             INSERT INTO ingress_nodes (
-                id, server_id, iface_name, protocol, awg_params_json, direction, endpoint_family,
+                id, server_id, iface_name, public_key, protocol, awg_params_json, direction, endpoint_family,
                 listen_port, subnet_index,
                 ipv4_subnet, ipv4_gateway, ipv6_subnet, ipv6_gateway,
                 dns_v4, dns_v6, mtu, use_preshared_keys, is_enabled, comment, created_utc
             ) VALUES (
-                $id, $server_id, $iface_name, $protocol, $awg_params_json, $direction, $endpoint_family,
+                $id, $server_id, $iface_name, $public_key, $protocol, $awg_params_json, $direction, $endpoint_family,
                 $listen_port, $subnet_index,
                 $ipv4_subnet, $ipv4_gateway, $ipv6_subnet, $ipv6_gateway,
                 $dns_v4, $dns_v6, $mtu, $use_preshared_keys, $is_enabled, $comment, $created_utc
@@ -51,6 +51,7 @@ public sealed class IngressRepository(AppDatabase db)
             ON CONFLICT(id) DO UPDATE SET
                 server_id = excluded.server_id,
                 iface_name = excluded.iface_name,
+                public_key = excluded.public_key,
                 protocol = excluded.protocol,
                 awg_params_json = excluded.awg_params_json,
                 direction = excluded.direction,
@@ -72,6 +73,7 @@ public sealed class IngressRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$id", node.Id.ToString());
         cmd.Parameters.AddWithValue("$server_id", node.ServerId.ToString());
         cmd.Parameters.AddWithValue("$iface_name", node.InterfaceName.Trim());
+        cmd.Parameters.AddWithValue("$public_key", ToDbNull(node.PublicKey));
         cmd.Parameters.AddWithValue("$protocol", (int)node.Protocol);
         cmd.Parameters.AddWithValue("$awg_params_json", ToDbNull(node.AwgParamsJson));
         cmd.Parameters.AddWithValue("$direction", (int)node.Direction);
@@ -258,6 +260,7 @@ public sealed class IngressRepository(AppDatabase db)
         Id = Guid.Parse(r.GetString(r.GetOrdinal("id"))),
         ServerId = Guid.Parse(r.GetString(r.GetOrdinal("server_id"))),
         InterfaceName = r.GetString(r.GetOrdinal("iface_name")),
+        PublicKey = GetNullableString(r, "public_key"),
         Protocol = (TunnelProtocol)r.GetInt32(r.GetOrdinal("protocol")),
         AwgParamsJson = GetNullableString(r, "awg_params_json"),
         Direction = (IngressDirection)r.GetInt32(r.GetOrdinal("direction")),
