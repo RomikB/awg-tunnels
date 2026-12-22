@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-SCRIPT_VERSION = "0.9.0"
+SCRIPT_VERSION = "0.9.1"
 SELF_PATH = "/usr/local/sbin/awg-master-mikrotik"
 DEFAULT_REPO = "RomikB/awg-tunnels"
 DEFAULT_REF = "main"
@@ -32,6 +32,8 @@ STATE_DIR = "/etc/awg-tunnels"
 CONFIG_PATH = f"{STATE_DIR}/mikrotik.conf"
 ROUTING_CONF = f"{STATE_DIR}/mikrotik-routing.conf"
 TAG_PREFIX = "awg-tunnels:"
+ROUTE_TAG_PREFIX = f"{TAG_PREFIX}route:"
+FW_INPUT_COMMENT = f"{TAG_PREFIX}fw:wg-in"
 RETURN_TABLE_NAME = "awg-return"
 FWD_TABLE_PREFIX = "awg-fwd-"
 FORWARD_TABLE_MIN = 200
@@ -373,6 +375,116 @@ def is_managed_comment(comment: str | None) -> bool:
     return isinstance(comment, str) and comment.startswith(TAG_PREFIX)
 
 
+def is_managed_route_comment(comment: str | None) -> bool:
+    return isinstance(comment, str) and comment.startswith(ROUTE_TAG_PREFIX)
+
+
+def parse_port_list(raw: str | None) -> list[int]:
+    if not raw:
+        return []
+    ports: set[int] = set()
+    for part in str(raw).split(","):
+        tok = part.strip()
+        if tok.isdigit():
+            val = int(tok)
+            if 1 <= val <= 65535:
+                ports.add(val)
+    return sorted(ports)
+
+
+def find_last_input_drop_id(rules: list[dict[str, Any]]) -> str | None:
+    anchor_id: str | None = None
+    for rule in rules:
+        if rule.get("chain") != "input":
+            continue
+        if rule.get("action") not in ("drop", "reject"):
+            continue
+        if rule.get("disabled") in ("true", True):
+            continue
+        if rule.get("dynamic") in ("true", True):
+            continue
+        rid = rule.get(".id")
+        if isinstance(rid, str) and rid:
+            anchor_id = rid
+    return anchor_id
+
+
+def get_managed_iface_listen_port(client: RouterOsClient, iface: str) -> int | None:
+    existing = client.get("interface/wireguard", {"name": iface}) or []
+    for obj in existing:
+        if is_managed_comment(obj.get("comment")):
+            raw_port = str(obj.get("listen-port") or "").strip()
+            if raw_port.isdigit() and int(raw_port) > 0:
+                return int(raw_port)
+    return None
+
+
+def is_port_used_by_other_managed_iface(client: RouterOsClient, exclude_iface: str, port: int) -> bool:
+    for obj in client.get("interface/wireguard") or []:
+        if not is_managed_comment(obj.get("comment")):
+            continue
+        if (obj.get("name") or "") == exclude_iface:
+            continue
+        if obj.get("disabled") in ("true", True):
+            continue
+        raw_port = str(obj.get("listen-port") or "").strip()
+        if raw_port.isdigit() and int(raw_port) == port:
+            return True
+    return False
+
+
+def sync_input_firewall_ports(
+    client: RouterOsClient,
+    add_ports: list[int],
+    remove_ports: list[int],
+) -> None:
+    clean_add = {p for p in add_ports if 1 <= p <= 65535}
+    clean_remove = {p for p in remove_ports if 1 <= p <= 65535}
+    if not clean_add and not clean_remove:
+        return
+
+    for fam_path in ("ip/firewall/filter", "ipv6/firewall/filter"):
+        try:
+            rules = client.get(fam_path) or []
+            existing = next((r for r in rules if r.get("comment") == FW_INPUT_COMMENT), None)
+
+            if existing is not None:
+                cur_ports = set(parse_port_list(existing.get("dst-port")))
+                new_ports = sorted((cur_ports - clean_remove) | clean_add)
+                is_disabled = existing.get("disabled") in ("true", True)
+
+                if new_ports:
+                    new_dst = ",".join(str(p) for p in new_ports)
+                    cur_dst_norm = ",".join(str(p) for p in parse_port_list(existing.get("dst-port")))
+                    if new_dst != cur_dst_norm or is_disabled:
+                        client.patch(
+                            f"{fam_path}/{existing['.id']}",
+                            {"dst-port": new_dst, "disabled": "false"},
+                        )
+                else:
+                    if not is_disabled or (existing.get("dst-port") or "").strip() != "":
+                        client.patch(
+                            f"{fam_path}/{existing['.id']}",
+                            {"dst-port": "", "disabled": "true"},
+                        )
+            elif clean_add:
+                payload: dict[str, Any] = {
+                    "chain": "input",
+                    "action": "accept",
+                    "protocol": "udp",
+                    "dst-port": ",".join(str(p) for p in sorted(clean_add)),
+                    "comment": FW_INPUT_COMMENT,
+                    "disabled": "false",
+                }
+                anchor_id = find_last_input_drop_id(rules)
+                if anchor_id:
+                    payload["place-before"] = anchor_id
+                client.post(f"{fam_path}/add", payload)
+        except RouterOsError:
+            # e.g. IPv6 firewall disabled/unavailable on router — do not fail WG interface setup
+            continue
+
+
 def detect_default_wan(client: RouterOsClient, ipv6: bool) -> str | None:
     path = "ipv6/route" if ipv6 else "ip/route"
     dst = "::/0" if ipv6 else "0.0.0.0/0"
@@ -663,8 +775,17 @@ def cmd_wg_create(args: list[str]) -> None:
     if existing and not force:
         json_fail(json_mode, f"interface already exists: {iface}")
 
+    old_port = get_managed_iface_listen_port(client, iface) if existing else None
     wg_obj, _ = ensure_wg_interface(client, iface, listen_port)
     sync_interface_addresses(client, iface, ipv4, ipv6)
+
+    add_ports = [listen_port] if (listen_port is not None and listen_port > 0) else []
+    remove_ports = (
+        [old_port]
+        if old_port and old_port not in add_ports and not is_port_used_by_other_managed_iface(client, iface, old_port)
+        else []
+    )
+    sync_input_firewall_ports(client, add_ports, remove_ports)
 
     # Replace managed peers on this interface for 1:1 tunnel
     for p in client.get("interface/wireguard/peers", {"interface": iface}) or []:
@@ -836,8 +957,17 @@ def cmd_wg_ingress_sync(args: list[str]) -> None:
     cfg = RouterOsConfig()
     client = RouterOsClient(cfg)
 
+    old_port = get_managed_iface_listen_port(client, iface)
     wg_obj, created = ensure_wg_interface(client, iface, listen_port if listen_port > 0 else None)
     sync_interface_addresses(client, iface, ipv4, ipv6)
+
+    add_ports = [listen_port] if listen_port > 0 else []
+    remove_ports = (
+        [old_port]
+        if old_port and old_port not in add_ports and not is_port_used_by_other_managed_iface(client, iface, old_port)
+        else []
+    )
+    sync_input_firewall_ports(client, add_ports, remove_ports)
 
     existing_peers = [
         p for p in (client.get("interface/wireguard/peers", {"interface": iface}) or [])
@@ -887,6 +1017,8 @@ def cmd_wg_delete(args: list[str]) -> None:
     cfg = RouterOsConfig()
     client = RouterOsClient(cfg)
 
+    old_port = get_managed_iface_listen_port(client, iface)
+
     for p in client.get("interface/wireguard/peers", {"interface": iface}) or []:
         if is_managed_comment(p.get("comment")):
             client.delete(f"interface/wireguard/peers/{p['.id']}")
@@ -897,6 +1029,9 @@ def cmd_wg_delete(args: list[str]) -> None:
     for obj in client.get("interface/wireguard", {"name": iface}) or []:
         if is_managed_comment(obj.get("comment")):
             client.delete(f"interface/wireguard/{obj['.id']}")
+
+    if old_port and not is_port_used_by_other_managed_iface(client, iface, old_port):
+        sync_input_firewall_ports(client, [], [old_port])
 
     json_ok(json_mode, {"iface": iface, "deleted": True}, [f"deleted={iface}"])
 
@@ -974,7 +1109,7 @@ def clear_managed_routing(client: RouterOsClient) -> None:
         except RouterOsError:
             continue
         for item in items:
-            if is_managed_comment(item.get("comment")):
+            if is_managed_route_comment(item.get("comment")):
                 try:
                     client.delete(f"{path}/{item['.id']}")
                 except RouterOsError:
@@ -985,7 +1120,7 @@ def clear_managed_routing(client: RouterOsClient) -> None:
     except RouterOsError:
         tables = []
     for t in tables:
-        if is_managed_comment(t.get("comment")):
+        if is_managed_route_comment(t.get("comment")):
             try:
                 client.delete(f"routing/table/{t['.id']}")
             except RouterOsError:
