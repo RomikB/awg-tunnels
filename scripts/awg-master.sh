@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly SCRIPT_VERSION="0.9.0"
+readonly SCRIPT_VERSION="0.9.2"
 readonly SELF_PATH="/usr/local/sbin/awg-master"
 readonly DEFAULT_REPO="RomikB/awg-tunnels"
 readonly DEFAULT_REF="main"
@@ -705,11 +705,14 @@ cmd_wg_set_peer() {
 
     local reloaded_live=false
     if command -v ip >/dev/null 2>&1 && ip link show dev "$iface" >/dev/null 2>&1; then
-        local strip_file="${tmp_dir}/stripped.conf"
+        local strip_file="${WG_DIR}/${iface}-stripped.conf"
         local sync_err=""
-        if wg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err" && wg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+        # Keep stripped config inside /etc/wireguard/ so Ubuntu's AppArmor profile for `wg` can read it.
+        if (umask 077 && wg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err") && wg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+            rm -f "$strip_file"
             reloaded_live=true
         else
+            rm -f "$strip_file"
             sync_err="$(cat "${tmp_dir}/strip.err" "${tmp_dir}/sync.err" 2>/dev/null | tr '\r\n' ' ' || true)"
             install -o root -g root -m 0600 "$bak_conf" "$conf_path"
             json_fail "$json_mode" "wg syncconf ${iface} failed: ${sync_err}"
@@ -1057,11 +1060,14 @@ cmd_wg_ingress_sync() {
         cp -p "$conf_path" "$bak_conf"
         install -o root -g root -m 0600 "$new_conf" "$conf_path"
 
-        local strip_file="${tmp_dir}/stripped.conf"
+        local strip_file="${WG_DIR}/${iface}-stripped.conf"
         local sync_err=""
-        if wg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err" && wg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+        # Keep stripped config inside /etc/wireguard/ so Ubuntu's AppArmor profile for `wg` can read it.
+        if (umask 077 && wg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err") && wg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+            rm -f "$strip_file"
             reloaded_live=true
         else
+            rm -f "$strip_file"
             sync_err="$(cat "${tmp_dir}/strip.err" "${tmp_dir}/sync.err" 2>/dev/null | tr '\r\n' ' ' || true)"
             install -o root -g root -m 0600 "$bak_conf" "$conf_path"
             json_fail "$json_mode" "wg syncconf ${iface} failed: ${sync_err}"
@@ -2136,11 +2142,14 @@ cmd_awg_ingress_sync() {
         cp -p "$conf_path" "$bak_conf"
         install -o root -g root -m 0600 "$new_conf" "$conf_path"
 
-        local strip_file="${tmp_dir}/stripped.conf"
+        local strip_file="${AWG_DIR}/${iface}-stripped.conf"
         local sync_err=""
-        if awg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err" && awg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+        # Keep stripped config inside /etc/amnezia/amneziawg/ so AppArmor profiles can read it.
+        if (umask 077 && awg-quick strip "$iface" > "$strip_file" 2>"${tmp_dir}/strip.err") && awg syncconf "$iface" "$strip_file" 2>"${tmp_dir}/sync.err"; then
+            rm -f "$strip_file"
             reloaded_live=true
         else
+            rm -f "$strip_file"
             sync_err="$(cat "${tmp_dir}/strip.err" "${tmp_dir}/sync.err" 2>/dev/null | tr '\r\n' ' ' || true)"
             install -o root -g root -m 0600 "$bak_conf" "$conf_path"
             json_fail "$json_mode" "awg syncconf ${iface} failed: ${sync_err}"
