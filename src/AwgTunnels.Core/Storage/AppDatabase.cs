@@ -112,6 +112,8 @@ public sealed class AppDatabase
                 awg_params_json TEXT NULL,
                 direction INTEGER NOT NULL DEFAULT 0,
                 endpoint_family INTEGER NOT NULL DEFAULT 0,
+                custom_endpoint_host TEXT NULL,
+                skip_firewall INTEGER NOT NULL DEFAULT 0,
                 listen_port INTEGER NOT NULL DEFAULT 0,
                 subnet_index INTEGER NOT NULL UNIQUE,
                 ipv4_subnet TEXT NOT NULL,
@@ -210,6 +212,8 @@ public sealed class AppDatabase
         await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_utc", "TEXT NULL", ct);
         await EnsureColumnExistsAsync(conn, "ingress_nodes", "public_key", "TEXT NULL", ct);
         await EnsureColumnExistsAsync(conn, "ingress_nodes", "use_preshared_keys", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnExistsAsync(conn, "ingress_nodes", "custom_endpoint_host", "TEXT NULL", ct);
+        await EnsureColumnExistsAsync(conn, "ingress_nodes", "skip_firewall", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "ingress_clients", "preshared_key", "TEXT NULL", ct);
         await EnsureColumnExistsAsync(conn, "ingress_clients", "awg_client_overrides_json", "TEXT NULL", ct);
     }

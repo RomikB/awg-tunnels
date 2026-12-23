@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-SCRIPT_VERSION = "0.9.1"
+SCRIPT_VERSION = "0.9.2"
 SELF_PATH = "/usr/local/sbin/awg-master-mikrotik"
 DEFAULT_REPO = "RomikB/awg-tunnels"
 DEFAULT_REF = "main"
@@ -379,6 +379,19 @@ def is_managed_route_comment(comment: str | None) -> bool:
     return isinstance(comment, str) and comment.startswith(ROUTE_TAG_PREFIX)
 
 
+def iface_comment(iface: str, no_firewall: bool = False) -> str:
+    base = f"{TAG_PREFIX}iface:{iface}"
+    return f"{base}:nofw" if no_firewall else base
+
+
+def is_nofw_iface_comment(comment: str | None) -> bool:
+    return (
+        isinstance(comment, str)
+        and comment.startswith(f"{TAG_PREFIX}iface:")
+        and comment.endswith(":nofw")
+    )
+
+
 def parse_port_list(raw: str | None) -> list[int]:
     if not raw:
         return []
@@ -409,10 +422,13 @@ def find_last_input_drop_id(rules: list[dict[str, Any]]) -> str | None:
     return anchor_id
 
 
-def get_managed_iface_listen_port(client: RouterOsClient, iface: str) -> int | None:
+def get_managed_iface_listen_port(client: RouterOsClient, iface: str, skip_nofw: bool = False) -> int | None:
     existing = client.get("interface/wireguard", {"name": iface}) or []
     for obj in existing:
-        if is_managed_comment(obj.get("comment")):
+        comment = obj.get("comment")
+        if is_managed_comment(comment):
+            if skip_nofw and is_nofw_iface_comment(comment):
+                return None
             raw_port = str(obj.get("listen-port") or "").strip()
             if raw_port.isdigit() and int(raw_port) > 0:
                 return int(raw_port)
@@ -421,7 +437,8 @@ def get_managed_iface_listen_port(client: RouterOsClient, iface: str) -> int | N
 
 def is_port_used_by_other_managed_iface(client: RouterOsClient, exclude_iface: str, port: int) -> bool:
     for obj in client.get("interface/wireguard") or []:
-        if not is_managed_comment(obj.get("comment")):
+        comment = obj.get("comment")
+        if not is_managed_comment(comment) or is_nofw_iface_comment(comment):
             continue
         if (obj.get("name") or "") == exclude_iface:
             continue
@@ -520,11 +537,12 @@ def ensure_wg_interface(
     client: RouterOsClient,
     iface: str,
     listen_port: int | None,
+    no_firewall: bool = False,
 ) -> tuple[dict[str, Any], bool]:
     existing = client.get("interface/wireguard", {"name": iface}) or []
     payload: dict[str, Any] = {
         "name": iface,
-        "comment": f"{TAG_PREFIX}iface:{iface}",
+        "comment": iface_comment(iface, no_firewall),
         "disabled": "false",
     }
     if listen_port and listen_port > 0:
@@ -715,7 +733,7 @@ def parse_opts(args: list[str]) -> tuple[dict[str, str], set[str]]:
     i = 0
     while i < len(args):
         tok = args[i]
-        if tok in ("--json", "--transit", "--force", "--peers-stdin"):
+        if tok in ("--json", "--transit", "--force", "--peers-stdin", "--no-firewall"):
             flags.add(tok)
             i += 1
         elif tok.startswith("--") and i + 1 < len(args):
@@ -930,6 +948,7 @@ def cmd_wg_ingress_sync(args: list[str]) -> None:
     ipv6 = opts.get("--ipv6", "")
     listen_port_s = opts.get("--listen-port", "0")
     peers_b64 = opts.get("--peers-b64", "")
+    no_firewall = "--no-firewall" in flags
 
     if not validate_iface(iface):
         json_fail(json_mode, f"invalid interface name: '{iface}'")
@@ -957,11 +976,16 @@ def cmd_wg_ingress_sync(args: list[str]) -> None:
     cfg = RouterOsConfig()
     client = RouterOsClient(cfg)
 
-    old_port = get_managed_iface_listen_port(client, iface)
-    wg_obj, created = ensure_wg_interface(client, iface, listen_port if listen_port > 0 else None)
+    old_port = get_managed_iface_listen_port(client, iface, skip_nofw=True)
+    wg_obj, created = ensure_wg_interface(
+        client,
+        iface,
+        listen_port if listen_port > 0 else None,
+        no_firewall=no_firewall,
+    )
     sync_interface_addresses(client, iface, ipv4, ipv6)
 
-    add_ports = [listen_port] if listen_port > 0 else []
+    add_ports = [listen_port] if (listen_port > 0 and not no_firewall) else []
     remove_ports = (
         [old_port]
         if old_port and old_port not in add_ports and not is_port_used_by_other_managed_iface(client, iface, old_port)
@@ -1017,7 +1041,7 @@ def cmd_wg_delete(args: list[str]) -> None:
     cfg = RouterOsConfig()
     client = RouterOsClient(cfg)
 
-    old_port = get_managed_iface_listen_port(client, iface)
+    old_port = get_managed_iface_listen_port(client, iface, skip_nofw=True)
 
     for p in client.get("interface/wireguard/peers", {"interface": iface}) or []:
         if is_managed_comment(p.get("comment")):

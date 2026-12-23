@@ -298,6 +298,8 @@ public sealed class IngressNode
     public string? AwgParamsJson { get; set; }
     public IngressDirection Direction { get; set; } = IngressDirection.InboundListener;
     public TransportAddressFamily EndpointFamily { get; set; } = TransportAddressFamily.Ipv4;
+    public string? CustomEndpointHost { get; set; }
+    public bool SkipFirewall { get; set; }
     public int ListenPort { get; set; }
     public int SubnetIndex { get; set; }
     public string Ipv4Subnet { get; set; } = string.Empty;
@@ -325,6 +327,8 @@ public sealed class IngressNode
         AwgParamsJson = AwgParamsJson,
         Direction = Direction,
         EndpointFamily = EndpointFamily,
+        CustomEndpointHost = CustomEndpointHost,
+        SkipFirewall = SkipFirewall,
         ListenPort = ListenPort,
         SubnetIndex = SubnetIndex,
         Ipv4Subnet = Ipv4Subnet,

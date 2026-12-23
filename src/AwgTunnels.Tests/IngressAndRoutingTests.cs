@@ -743,6 +743,52 @@ public sealed class IngressAndRoutingTests : IDisposable
         Assert.DoesNotContain("old-server-key=", conf);
     }
 
+    [Fact]
+    public async Task MikroTikLocalIngress_PersistsCustomEndpointAndSkipFirewallFlag()
+    {
+        var mt = new Server
+        {
+            Slug = "mt1",
+            Name = "MikroTik",
+            Ipv4Address = "203.0.113.2",
+            SshHost = "10.0.0.1",
+            Backend = ServerBackend.MikroTik
+        };
+        await _serverRepo.UpsertAsync(mt);
+
+        var settings = await _settingsRepo.GetAsync();
+        var fake = new FakeRoutingSshClient();
+        var ingOrch = new IngressOrchestrator(fake, _serverRepo, _ingressRepo, _routeRepo);
+
+        var node = IngressOrchestrator.BuildNodeDraft(mt, TunnelProtocol.WireGuard, TransportAddressFamily.Ipv4, settings, [], []);
+        node.CustomEndpointHost = "router.lan";
+        node.SkipFirewall = true;
+
+        await ingOrch.SyncNodeAndRecalculateAsync(node, mt, settings);
+
+        Assert.Single(fake.IngressSyncCalls);
+        Assert.True(fake.IngressSyncCalls[0].SkipFirewall);
+
+        var reloaded = await _ingressRepo.GetNodeByIdAsync(node.Id);
+        Assert.NotNull(reloaded);
+        Assert.Equal("router.lan", reloaded!.CustomEndpointHost);
+        Assert.True(reloaded.SkipFirewall);
+
+        // Linux never passes SkipFirewall even if accidentally set on the model
+        var linux = new Server
+        {
+            Slug = "lnx1",
+            Name = "Linux",
+            Ipv4Address = "203.0.113.3",
+            Backend = ServerBackend.Linux
+        };
+        await _serverRepo.UpsertAsync(linux);
+        var linuxNode = IngressOrchestrator.BuildNodeDraft(linux, TunnelProtocol.WireGuard, TransportAddressFamily.Ipv4, settings, [], [reloaded]);
+        linuxNode.SkipFirewall = true;
+        await ingOrch.SyncNodeAndRecalculateAsync(linuxNode, linux, settings);
+        Assert.False(fake.IngressSyncCalls[1].SkipFirewall);
+    }
+
     private sealed class FakeRoutingSshClient : ISshMasterClient
     {
         public event Action<CommandLogEntry>? CommandLogged { add { } remove { } }

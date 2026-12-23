@@ -6,8 +6,12 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace AwgTunnels.UI.ViewModels;
 
+public sealed record EndpointModeOption(int Index, string Label);
+
 public sealed partial class IngressNodeEditorViewModel : ObservableObject
 {
+    private const int CustomEndpointModeIndex = 3;
+
     private readonly IReadOnlyList<Tunnel> _existingTunnels;
     private readonly IReadOnlyList<IngressNode> _existingNodes;
     private readonly AppSettings _settings;
@@ -15,6 +19,8 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     private readonly IngressNode? _editingOriginal;
     private IngressNode? _draft;
     private bool _suppressAwgRegen;
+    private bool _suppressEndpointDefaults;
+    private int _previousEndpointFamilyIndex;
 
     public bool IsNew => _editingOriginal is null;
     public bool CanSelectServer => IsNew;
@@ -22,12 +28,20 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     public string SaveButtonText => IsNew ? "Создать узел" : "Сохранить и применить";
 
     public ObservableCollection<Server> AvailableServers { get; } = [];
+    public ObservableCollection<EndpointModeOption> AvailableEndpointModes { get; } =
+    [
+        new(0, "IPv4 (адрес сервера)"),
+        new(1, "IPv6 (адрес сервера)"),
+        new(2, "Домен (доменное имя сервера)")
+    ];
 
     [ObservableProperty] private Server? _selectedServer;
     [ObservableProperty] private int _protocolIndex; // 0: WireGuard, 1: AmneziaWG
     [ObservableProperty] private int _directionIndex; // 0: InboundListener (Hub), 1: OutboundInitiator (1-to-1)
     [ObservableProperty] private string _interfaceName = string.Empty;
-    [ObservableProperty] private int _endpointFamilyIndex; // 0: IPv4, 1: IPv6, 2: Domain
+    [ObservableProperty] private int _endpointFamilyIndex; // 0: IPv4, 1: IPv6, 2: Domain, 3: Custom (MikroTik only)
+    [ObservableProperty] private string _customEndpointHost = string.Empty;
+    [ObservableProperty] private bool _openFirewallPort = true;
     [ObservableProperty] private int _listenPort = 51850;
     [ObservableProperty] private string _dnsV4 = "1.1.1.1";
     [ObservableProperty] private string _dnsV6 = "2606:4700:4700::1111";
@@ -66,6 +80,9 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     public bool IsAwg31 => IsAmneziaWg && AwgVersionIndex == 0;
     public bool IsOutbound => DirectionIndex == 1;
     public bool IsInbound => DirectionIndex == 0;
+    public bool IsMikroTik => SelectedServer?.Backend == ServerBackend.MikroTik;
+    public bool IsMikroTikInbound => IsMikroTik && IsInbound;
+    public bool IsCustomEndpoint => IsMikroTikInbound && EndpointFamilyIndex == CustomEndpointModeIndex;
     public string AwgJunkSectionHeader => IsOutbound
         ? "Параметры инициатора (отправляются на наш сервер)"
         : "Шаблон для клиентов (в .conf / QR, на сервер не отправляется)";
@@ -95,11 +112,31 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
         if (editingNode is not null)
         {
             _draft = editingNode.Clone();
-            SelectedServer = AvailableServers.FirstOrDefault(s => s.Id == editingNode.ServerId);
-            ProtocolIndex = editingNode.Protocol == TunnelProtocol.AmneziaWg ? 1 : 0;
-            DirectionIndex = editingNode.Direction == IngressDirection.OutboundInitiator ? 1 : 0;
-            InterfaceName = editingNode.InterfaceName;
-            EndpointFamilyIndex = (int)editingNode.EndpointFamily;
+            _suppressEndpointDefaults = true;
+            try
+            {
+                SelectedServer = AvailableServers.FirstOrDefault(s => s.Id == editingNode.ServerId);
+                SyncAvailableEndpointModes();
+                ProtocolIndex = editingNode.Protocol == TunnelProtocol.AmneziaWg ? 1 : 0;
+                DirectionIndex = editingNode.Direction == IngressDirection.OutboundInitiator ? 1 : 0;
+                InterfaceName = editingNode.InterfaceName;
+                if (IsMikroTik && !string.IsNullOrWhiteSpace(editingNode.CustomEndpointHost))
+                {
+                    EndpointFamilyIndex = CustomEndpointModeIndex;
+                    CustomEndpointHost = editingNode.CustomEndpointHost.Trim();
+                }
+                else
+                {
+                    EndpointFamilyIndex = (int)editingNode.EndpointFamily;
+                    CustomEndpointHost = string.Empty;
+                }
+                _previousEndpointFamilyIndex = EndpointFamilyIndex;
+                OpenFirewallPort = !editingNode.SkipFirewall;
+            }
+            finally
+            {
+                _suppressEndpointDefaults = false;
+            }
             ListenPort = editingNode.ListenPort;
             DnsV4 = editingNode.DnsV4;
             DnsV6 = editingNode.DnsV6;
@@ -139,6 +176,9 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
                 _suppressAwgRegen = false;
             }
             SelectedServer = AvailableServers.FirstOrDefault();
+            SyncAvailableEndpointModes();
+            _previousEndpointFamilyIndex = EndpointFamilyIndex;
+            OpenFirewallPort = true;
             RebuildDraftForNewServer();
         }
     }
@@ -167,6 +207,8 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsOutbound));
         OnPropertyChanged(nameof(IsInbound));
+        OnPropertyChanged(nameof(IsMikroTikInbound));
+        OnPropertyChanged(nameof(IsCustomEndpoint));
         OnPropertyChanged(nameof(AwgJunkSectionHeader));
         OnPropertyChanged(nameof(AwgJunkSectionHint));
         if (IsNew && SelectedServer is not null)
@@ -195,15 +237,72 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
 
     partial void OnSelectedServerChanged(Server? value)
     {
+        OnPropertyChanged(nameof(IsMikroTik));
+        OnPropertyChanged(nameof(IsMikroTikInbound));
+        SyncAvailableEndpointModes();
+        if (IsNew && !IsMikroTik && EndpointFamilyIndex == CustomEndpointModeIndex)
+        {
+            _suppressEndpointDefaults = true;
+            try
+            {
+                EndpointFamilyIndex = 0;
+                _previousEndpointFamilyIndex = 0;
+                CustomEndpointHost = string.Empty;
+                OpenFirewallPort = true;
+            }
+            finally
+            {
+                _suppressEndpointDefaults = false;
+            }
+        }
+        OnPropertyChanged(nameof(IsCustomEndpoint));
+
         if (IsNew)
             RebuildDraftForNewServer();
         else
             UpdateEndpointPreview();
     }
 
-    partial void OnEndpointFamilyIndexChanged(int value) => UpdateEndpointPreview();
+    partial void OnEndpointFamilyIndexChanged(int value)
+    {
+        if (!_suppressEndpointDefaults && value >= 0)
+        {
+            if (value == CustomEndpointModeIndex && _previousEndpointFamilyIndex != CustomEndpointModeIndex)
+                OpenFirewallPort = false;
+            else if (value != CustomEndpointModeIndex && _previousEndpointFamilyIndex == CustomEndpointModeIndex)
+                OpenFirewallPort = true;
+        }
+        if (value >= 0)
+            _previousEndpointFamilyIndex = value;
+
+        OnPropertyChanged(nameof(IsCustomEndpoint));
+        UpdateEndpointPreview();
+    }
+
+    partial void OnCustomEndpointHostChanged(string value) => UpdateEndpointPreview();
     partial void OnListenPortChanged(int value) => UpdateEndpointPreview();
     partial void OnValidationMessageChanged(string value) => OnPropertyChanged(nameof(HasValidationMessage));
+
+    private void SyncAvailableEndpointModes()
+    {
+        var hasCustom = AvailableEndpointModes.Any(o => o.Index == CustomEndpointModeIndex);
+        if (IsMikroTik && !hasCustom)
+            AvailableEndpointModes.Add(new(CustomEndpointModeIndex, "Вручную (локальный IP / домен)"));
+        else if (!IsMikroTik && hasCustom)
+        {
+            var idx = -1;
+            for (var i = 0; i < AvailableEndpointModes.Count; i++)
+            {
+                if (AvailableEndpointModes[i].Index == CustomEndpointModeIndex)
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx >= 0)
+                AvailableEndpointModes.RemoveAt(idx);
+        }
+    }
 
     private TransportAddressFamily CurrentEndpointFamily => EndpointFamilyIndex switch
     {
@@ -251,6 +350,14 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
         if (SelectedServer is null)
         {
             EndpointPreview = "—";
+            return;
+        }
+
+        if (IsCustomEndpoint)
+        {
+            EndpointPreview = TunnelOrchestrator.IsValidHostOrDomain(CustomEndpointHost)
+                ? TunnelOrchestrator.FormatEndpoint(CustomEndpointHost, ListenPort)
+                : "Введите корректный IPv4, IPv6 или домен без порта.";
             return;
         }
 
@@ -375,10 +482,21 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
             mtu = parsedMtu;
         }
 
-        if (!IsOutbound && TunnelOrchestrator.ResolveOuterHost(SelectedServer, CurrentEndpointFamily) is null)
+        if (!IsOutbound)
         {
-            ValidationMessage = $"У сервера '{SelectedServer.Slug}' не задан {TunnelOrchestrator.GetTransportDisplayName(CurrentEndpointFamily)}.";
-            return;
+            if (IsCustomEndpoint)
+            {
+                if (!TunnelOrchestrator.IsValidHostOrDomain(CustomEndpointHost))
+                {
+                    ValidationMessage = "Укажите корректный IPv4, IPv6 или домен (без схемы и без порта).";
+                    return;
+                }
+            }
+            else if (TunnelOrchestrator.ResolveOuterHost(SelectedServer, CurrentEndpointFamily) is null)
+            {
+                ValidationMessage = $"У сервера '{SelectedServer.Slug}' не задан {TunnelOrchestrator.GetTransportDisplayName(CurrentEndpointFamily)}.";
+                return;
+            }
         }
 
         if (_draft is null)
@@ -450,7 +568,9 @@ public sealed partial class IngressNodeEditorViewModel : ObservableObject
         _draft.Protocol = CurrentProtocol;
         _draft.Direction = CurrentDirection;
         _draft.AwgParamsJson = awgParamsJson;
-        _draft.EndpointFamily = CurrentEndpointFamily;
+        _draft.EndpointFamily = IsCustomEndpoint ? TransportAddressFamily.Ipv4 : CurrentEndpointFamily;
+        _draft.CustomEndpointHost = IsCustomEndpoint ? CustomEndpointHost.Trim() : null;
+        _draft.SkipFirewall = IsMikroTikInbound && !OpenFirewallPort;
         _draft.ListenPort = IsOutbound ? 0 : ListenPort;
         _draft.Ipv4Subnet = normV4Subnet;
         _draft.Ipv4Gateway = normV4Gateway;

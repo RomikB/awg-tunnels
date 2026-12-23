@@ -31,6 +31,49 @@ public sealed class TunnelOrchestrator(
         _ => string.IsNullOrWhiteSpace(server.Ipv4Address) ? null : server.Ipv4Address.Trim()
     };
 
+    public static string? ResolveIngressEndpointHost(IngressNode node, Server server) =>
+        !string.IsNullOrWhiteSpace(node.CustomEndpointHost)
+            ? node.CustomEndpointHost.Trim()
+            : ResolveOuterHost(server, node.EndpointFamily);
+
+    public static bool IsValidHostOrDomain(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var trimmed = raw.Trim();
+        if (trimmed.Any(char.IsWhiteSpace) || trimmed.Contains('%') || trimmed.Contains('/') || trimmed.Contains('[') || trimmed.Contains(']') || trimmed.Contains('?') || trimmed.Contains('#'))
+            return false;
+
+        if (IPAddress.TryParse(trimmed, out _))
+            return true;
+
+        if (trimmed.Contains(':'))
+            return false;
+
+        if (trimmed.Length > 253 || trimmed.StartsWith('.') || trimmed.EndsWith('.'))
+            return false;
+
+        var hasNonDigit = false;
+        var labels = trimmed.Split('.');
+        foreach (var label in labels)
+        {
+            if (label.Length is 0 or > 63)
+                return false;
+            if (label[0] == '-' || label[^1] == '-')
+                return false;
+            foreach (var ch in label)
+            {
+                if (ch is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or '-')
+                    hasNonDigit = true;
+                else if (ch is not (>= '0' and <= '9'))
+                    return false;
+            }
+        }
+
+        return hasNonDigit;
+    }
+
     public static string GetTransportDisplayName(TransportAddressFamily family) => family switch
     {
         TransportAddressFamily.Ipv6 => "IPv6",

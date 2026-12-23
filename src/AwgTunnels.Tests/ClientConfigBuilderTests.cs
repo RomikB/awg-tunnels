@@ -299,4 +299,40 @@ public sealed class ClientConfigBuilderTests
         var withPsk = new IngressClient { Name = "with-psk", PrivateKey = "cliPriv=", PresharedKey = psk, Ipv4Address = "10.210.1.3/32", Ipv6Address = "fd42::3/128" };
         Assert.Contains($"PresharedKey = {psk}", ClientConfigBuilder.Build(node, withPsk, server));
     }
+
+    [Fact]
+    public void Build_UsesCustomEndpointHostOverServerAddresses()
+    {
+        var server = new Server { Slug = "mt1", Ipv4Address = "203.0.113.10", Domain = "pub.example.com", WgPublicKey = "srvWgPub=" };
+        var client = new IngressClient { Name = "lan-pc", PrivateKey = "cliPriv=", Ipv4Address = "10.210.1.2/32", Ipv6Address = "fd42::2/128" };
+
+        var nodeLanIp = new IngressNode { Protocol = TunnelProtocol.WireGuard, EndpointFamily = TransportAddressFamily.Ipv4, CustomEndpointHost = "192.168.88.1", ListenPort = 51850 };
+        Assert.Contains("Endpoint = 192.168.88.1:51850", ClientConfigBuilder.Build(nodeLanIp, client, server));
+
+        var nodeLanDomain = new IngressNode { Protocol = TunnelProtocol.WireGuard, EndpointFamily = TransportAddressFamily.Ipv4, CustomEndpointHost = "router.lan", ListenPort = 51851 };
+        Assert.Contains("Endpoint = router.lan:51851", ClientConfigBuilder.Build(nodeLanDomain, client, server));
+
+        var nodeLanV6 = new IngressNode { Protocol = TunnelProtocol.WireGuard, EndpointFamily = TransportAddressFamily.Ipv4, CustomEndpointHost = "fd00:1::1", ListenPort = 51852 };
+        Assert.Contains("Endpoint = [fd00:1::1]:51852", ClientConfigBuilder.Build(nodeLanV6, client, server));
+    }
+
+    [Theory]
+    [InlineData("192.168.88.1", true)]
+    [InlineData("203.0.113.5", true)]
+    [InlineData("fd00::1", true)]
+    [InlineData("router.lan", true)]
+    [InlineData("hap.local", true)]
+    [InlineData("mikrotik", true)]
+    [InlineData("", false)]
+    [InlineData("   ", false)]
+    [InlineData("192.168.88.1:51850", false)]
+    [InlineData("http://router.lan", false)]
+    [InlineData("router lan", false)]
+    [InlineData("999.999.999.999", false)]
+    [InlineData("fe80::1%eth0", false)]
+    [InlineData("-bad.lan", false)]
+    public void IsValidHostOrDomain_ValidatesAddressesAndDomains(string input, bool expected)
+    {
+        Assert.Equal(expected, TunnelOrchestrator.IsValidHostOrDomain(input));
+    }
 }

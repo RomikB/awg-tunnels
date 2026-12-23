@@ -199,6 +199,7 @@ public sealed class WgIngressSyncRequest
     public required string GatewayIpv6Cidr { get; init; }
     public int ListenPort { get; init; }
     public bool IsOutboundInitiator { get; init; }
+    public bool SkipFirewall { get; init; }
     public AwgObfuscationParams? AwgParams { get; init; }
     public IReadOnlyList<WgIngressPeerSpec> Peers { get; init; } = [];
 }

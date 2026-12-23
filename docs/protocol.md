@@ -339,6 +339,7 @@ For `ServerBackend.MikroTik`, the client connects via SSH to a Gentoo Linux rela
 - `info --json` only returns `wg_public_key` from interfaces tagged `awg-tunnels:...` (never unmanaged user interfaces).
 - Tags every created RouterOS object with `comment="awg-tunnels:..."` so existing router rules are never modified or deleted.
 - Manages one UDP `input` `accept` firewall rule per address family (`ip/firewall/filter`, `ipv6/firewall/filter`) tagged `comment="awg-tunnels:fw:wg-in"`: created before the last active non-dynamic `drop`/`reject` rule in `chain=input` when a listening port (`listen_port > 0`) is created, updated in-place via comma-separated `dst-port` on add/change/delete, and set to `disabled=true` (keeping the rule) when no ports remain. Not touched by `route sync` / `route clear`.
+- `wg ingress-sync` accepts optional `--no-firewall` (added in `0.9.2`): skips adding the interface's port to `awg-tunnels:fw:wg-in` and tags the RouterOS interface with `comment="awg-tunnels:iface:<iface>:nofw"` so `wg delete` and port reference checks ignore it. Switching an existing interface to/from `--no-firewall` removes/adds its port in `awg-tunnels:fw:wg-in`.
 - `info --json` returns `"platform": "mikrotik"` with `tools.awg = false`, `tools.awg_quick = false`, `tools.iperf3 = false`.
 - `awg *` and `iperf3-*` return JSON errors (`"ok": false`).
 - Bootstrapped on Gentoo with `scripts/init-mikrotik.sh` (no package installation; preserves existing `/usr/local/sbin/awg-master` permission in `/etc/sudoers.d/awg-tunnels`).

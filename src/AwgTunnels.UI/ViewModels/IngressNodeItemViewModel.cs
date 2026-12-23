@@ -94,7 +94,7 @@ public sealed partial class IngressNodeItemViewModel : ObservableObject
         }
         else if (server is not null)
         {
-            var host = TunnelOrchestrator.ResolveOuterHost(server, model.EndpointFamily);
+            var host = TunnelOrchestrator.ResolveIngressEndpointHost(model, server);
             ServerEndpointDisplay = host is not null
                 ? TunnelOrchestrator.FormatEndpoint(host, model.ListenPort)
                 : $"({TunnelOrchestrator.GetTransportDisplayName(model.EndpointFamily)} не задан)";

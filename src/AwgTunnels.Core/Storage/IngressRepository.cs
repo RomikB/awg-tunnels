@@ -39,12 +39,12 @@ public sealed class IngressRepository(AppDatabase db)
         cmd.CommandText = """
             INSERT INTO ingress_nodes (
                 id, server_id, iface_name, public_key, protocol, awg_params_json, direction, endpoint_family,
-                listen_port, subnet_index,
+                custom_endpoint_host, skip_firewall, listen_port, subnet_index,
                 ipv4_subnet, ipv4_gateway, ipv6_subnet, ipv6_gateway,
                 dns_v4, dns_v6, mtu, use_preshared_keys, is_enabled, comment, created_utc
             ) VALUES (
                 $id, $server_id, $iface_name, $public_key, $protocol, $awg_params_json, $direction, $endpoint_family,
-                $listen_port, $subnet_index,
+                $custom_endpoint_host, $skip_firewall, $listen_port, $subnet_index,
                 $ipv4_subnet, $ipv4_gateway, $ipv6_subnet, $ipv6_gateway,
                 $dns_v4, $dns_v6, $mtu, $use_preshared_keys, $is_enabled, $comment, $created_utc
             )
@@ -56,6 +56,8 @@ public sealed class IngressRepository(AppDatabase db)
                 awg_params_json = excluded.awg_params_json,
                 direction = excluded.direction,
                 endpoint_family = excluded.endpoint_family,
+                custom_endpoint_host = excluded.custom_endpoint_host,
+                skip_firewall = excluded.skip_firewall,
                 listen_port = excluded.listen_port,
                 subnet_index = excluded.subnet_index,
                 ipv4_subnet = excluded.ipv4_subnet,
@@ -78,6 +80,8 @@ public sealed class IngressRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$awg_params_json", ToDbNull(node.AwgParamsJson));
         cmd.Parameters.AddWithValue("$direction", (int)node.Direction);
         cmd.Parameters.AddWithValue("$endpoint_family", (int)node.EndpointFamily);
+        cmd.Parameters.AddWithValue("$custom_endpoint_host", ToDbNull(node.CustomEndpointHost));
+        cmd.Parameters.AddWithValue("$skip_firewall", node.SkipFirewall ? 1 : 0);
         cmd.Parameters.AddWithValue("$listen_port", node.ListenPort);
         cmd.Parameters.AddWithValue("$subnet_index", node.SubnetIndex);
         cmd.Parameters.AddWithValue("$ipv4_subnet", node.Ipv4Subnet.Trim());
@@ -265,6 +269,8 @@ public sealed class IngressRepository(AppDatabase db)
         AwgParamsJson = GetNullableString(r, "awg_params_json"),
         Direction = (IngressDirection)r.GetInt32(r.GetOrdinal("direction")),
         EndpointFamily = (TransportAddressFamily)r.GetInt32(r.GetOrdinal("endpoint_family")),
+        CustomEndpointHost = GetNullableString(r, "custom_endpoint_host"),
+        SkipFirewall = r.GetInt32(r.GetOrdinal("skip_firewall")) != 0,
         ListenPort = r.GetInt32(r.GetOrdinal("listen_port")),
         SubnetIndex = r.GetInt32(r.GetOrdinal("subnet_index")),
         Ipv4Subnet = r.GetString(r.GetOrdinal("ipv4_subnet")),

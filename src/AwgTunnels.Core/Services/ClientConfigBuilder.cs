@@ -16,9 +16,11 @@ public static class ClientConfigBuilder
         if (node.Direction == IngressDirection.OutboundInitiator)
             throw new InvalidOperationException("Для обратной входной ноды (1-к-1) приватный ключ хранится на внешнем сервере — клиентский .conf/QR не формируется.");
 
-        var host = TunnelOrchestrator.ResolveOuterHost(server, node.EndpointFamily)
+        var host = TunnelOrchestrator.ResolveIngressEndpointHost(node, server)
             ?? throw new InvalidOperationException(
-                $"У сервера '{server.Slug}' не задан внешний адрес ({TunnelOrchestrator.GetTransportDisplayName(node.EndpointFamily)}).");
+                !string.IsNullOrWhiteSpace(node.CustomEndpointHost)
+                    ? $"Некорректный ручной Endpoint для входного узла '{node.InterfaceName}'."
+                    : $"У сервера '{server.Slug}' не задан внешний адрес ({TunnelOrchestrator.GetTransportDisplayName(node.EndpointFamily)}).");
 
         var serverPubKey = !string.IsNullOrWhiteSpace(node.PublicKey)
             ? node.PublicKey

@@ -280,6 +280,7 @@ public sealed class IngressOrchestrator(
             GatewayIpv6Cidr = node.Ipv6Gateway,
             ListenPort = isOutbound ? 0 : node.ListenPort,
             IsOutboundInitiator = isOutbound,
+            SkipFirewall = !isOutbound && server.Backend == ServerBackend.MikroTik && node.SkipFirewall,
             AwgParams = awgParams,
             Peers = peers
         };

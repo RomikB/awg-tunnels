@@ -173,6 +173,8 @@ public sealed class SshMasterClient : ISshMasterClient, IDisposable
         args.Append(" --ipv4 ").Append(ShellQuote(request.GatewayIpv4Cidr));
         args.Append(" --ipv6 ").Append(ShellQuote(request.GatewayIpv6Cidr));
         args.Append(" --listen-port ").Append(request.ListenPort);
+        if (server.Backend == ServerBackend.MikroTik && request.SkipFirewall)
+            args.Append(" --no-firewall");
         if (!string.IsNullOrEmpty(peersB64))
             args.Append(" --peers-b64 ").Append(ShellQuote(peersB64));
         args.Append(" --json");
