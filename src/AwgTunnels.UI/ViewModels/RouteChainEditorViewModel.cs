@@ -52,7 +52,8 @@ public sealed partial class RouteChainEditorViewModel : ObservableObject
         IReadOnlyList<Tunnel> tunnels,
         IReadOnlyList<IngressNode> ingressNodes,
         RouteChainRepository routeChainRepo,
-        RouteChain? editingChain = null)
+        RouteChain? editingChain = null,
+        RouteFinderSelection? initialSelection = null)
     {
         _serversById = servers.ToDictionary(s => s.Id);
         _tunnelsById = tunnels.ToDictionary(t => t.Id);
@@ -75,18 +76,21 @@ public sealed partial class RouteChainEditorViewModel : ObservableObject
             SelectedIngressNode = AvailableIngressNodes.FirstOrDefault(o => o.Node.Id == editingChain.IngressNodeId);
 
             foreach (var hop in editingChain.Hops.OrderBy(h => h.HopOrder))
+                AppendHopDisplayItem(hop.TunnelId, hop.FromServerId, hop.ToServerId);
+        }
+        else if (initialSelection is not null)
+        {
+            SelectedIngressNode = AvailableIngressNodes.FirstOrDefault(o => o.Node.Id == initialSelection.IngressNodeId)
+                ?? AvailableIngressNodes.FirstOrDefault();
+
+            if (SelectedIngressNode is not null)
             {
-                var fromSlug = _serversById.TryGetValue(hop.FromServerId, out var fs) ? fs.Slug : "?";
-                var toSlug = _serversById.TryGetValue(hop.ToServerId, out var ts) ? ts.Slug : "?";
-                var ifacePair = _tunnelsById.TryGetValue(hop.TunnelId, out var t)
-                    ? $"{RoutingPlanner.GetInterfaceOnServer(t, hop.FromServerId)} ↔ {RoutingPlanner.GetInterfaceOnServer(t, hop.ToServerId)}"
-                    : "?";
-                AddedHops.Add(new RouteHopDisplayItem(
-                    AddedHops.Count + 1,
-                    hop.TunnelId,
-                    hop.FromServerId,
-                    hop.ToServerId,
-                    $"#{AddedHops.Count + 1}: {fromSlug} → {toSlug} ({ifacePair})"));
+                Name = $"Маршрут {SelectedIngressNode.Node.InterfaceName}";
+                if (initialSelection.Hops.Count > 0 && initialSelection.Hops[0].FromServerId == SelectedIngressNode.Node.ServerId)
+                {
+                    foreach (var hop in initialSelection.Hops)
+                        AppendHopDisplayItem(hop.TunnelId, hop.FromServerId, hop.ToServerId);
+                }
             }
         }
         else
@@ -122,19 +126,23 @@ public sealed partial class RouteChainEditorViewModel : ObservableObject
         if (SelectedNextHop is null) return;
 
         var hop = SelectedNextHop;
-        var fromSlug = _serversById.TryGetValue(hop.FromServerId, out var fs) ? fs.Slug : "?";
-        var toSlug = _serversById.TryGetValue(hop.ToServerId, out var ts) ? ts.Slug : "?";
-        var ifaceFrom = RoutingPlanner.GetInterfaceOnServer(hop.Tunnel, hop.FromServerId);
-        var ifaceTo = RoutingPlanner.GetInterfaceOnServer(hop.Tunnel, hop.ToServerId);
+        AppendHopDisplayItem(hop.Tunnel.Id, hop.FromServerId, hop.ToServerId);
+        RefreshNextHopsAndPreview();
+    }
 
+    private void AppendHopDisplayItem(Guid tunnelId, Guid fromServerId, Guid toServerId)
+    {
+        var fromSlug = _serversById.TryGetValue(fromServerId, out var fs) ? fs.Slug : "?";
+        var toSlug = _serversById.TryGetValue(toServerId, out var ts) ? ts.Slug : "?";
+        var ifacePair = _tunnelsById.TryGetValue(tunnelId, out var t)
+            ? $"{RoutingPlanner.GetInterfaceOnServer(t, fromServerId)} ↔ {RoutingPlanner.GetInterfaceOnServer(t, toServerId)}"
+            : "?";
         AddedHops.Add(new RouteHopDisplayItem(
             AddedHops.Count + 1,
-            hop.Tunnel.Id,
-            hop.FromServerId,
-            hop.ToServerId,
-            $"#{AddedHops.Count + 1}: {fromSlug} → {toSlug} ({ifaceFrom} ↔ {ifaceTo})"));
-
-        RefreshNextHopsAndPreview();
+            tunnelId,
+            fromServerId,
+            toServerId,
+            $"#{AddedHops.Count + 1}: {fromSlug} → {toSlug} ({ifacePair})"));
     }
 
     [RelayCommand]

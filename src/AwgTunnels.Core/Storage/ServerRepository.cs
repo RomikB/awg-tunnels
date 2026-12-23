@@ -57,14 +57,14 @@ public sealed class ServerRepository(AppDatabase db)
                 wg_public_key, awg_public_key,
                 master_version, os_name, kernel_version,
                 has_wg, has_wg_quick, has_awg, has_awg_quick, has_iperf3, has_nft,
-                notes, last_checked_utc, created_utc
+                notes, topology_x, topology_y, last_checked_utc, created_utc
             ) VALUES (
                 $id, $slug, $name, $domain, $ipv4, $ipv6,
                 $ssh_host, $ssh_port, $backend,
                 $wg_pub, $awg_pub,
                 $master_version, $os_name, $kernel_version,
                 $has_wg, $has_wg_quick, $has_awg, $has_awg_quick, $has_iperf3, $has_nft,
-                $notes, $last_checked, $created
+                $notes, $topology_x, $topology_y, $last_checked, $created
             )
             ON CONFLICT(id) DO UPDATE SET
                 slug = excluded.slug,
@@ -87,6 +87,8 @@ public sealed class ServerRepository(AppDatabase db)
                 has_iperf3 = excluded.has_iperf3,
                 has_nft = excluded.has_nft,
                 notes = excluded.notes,
+                topology_x = excluded.topology_x,
+                topology_y = excluded.topology_y,
                 last_checked_utc = excluded.last_checked_utc;
             """;
 
@@ -111,6 +113,8 @@ public sealed class ServerRepository(AppDatabase db)
         cmd.Parameters.AddWithValue("$has_iperf3", server.HasIperf3 ? 1 : 0);
         cmd.Parameters.AddWithValue("$has_nft", server.HasNft ? 1 : 0);
         cmd.Parameters.AddWithValue("$notes", ToDbNull(server.Notes));
+        cmd.Parameters.AddWithValue("$topology_x", server.TopologyX.HasValue ? server.TopologyX.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$topology_y", server.TopologyY.HasValue ? server.TopologyY.Value : DBNull.Value);
         cmd.Parameters.AddWithValue("$last_checked", server.LastCheckedUtc?.ToString("O") ?? (object)DBNull.Value);
         cmd.Parameters.AddWithValue("$created", server.CreatedUtc.ToString("O"));
 
@@ -184,6 +188,25 @@ public sealed class ServerRepository(AppDatabase db)
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
+    public async Task UpdateTopologyPositionAsync(Guid id, double? x, double? y, CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE servers SET topology_x = $x, topology_y = $y WHERE id = $id;";
+        cmd.Parameters.AddWithValue("$id", id.ToString());
+        cmd.Parameters.AddWithValue("$x", x.HasValue ? x.Value : DBNull.Value);
+        cmd.Parameters.AddWithValue("$y", y.HasValue ? y.Value : DBNull.Value);
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    public async Task ClearAllTopologyPositionsAsync(CancellationToken ct = default)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE servers SET topology_x = NULL, topology_y = NULL;";
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
     private static Server ReadServer(SqliteDataReader r) => new()
     {
         Id = Guid.Parse(r.GetString(r.GetOrdinal("id"))),
@@ -207,6 +230,8 @@ public sealed class ServerRepository(AppDatabase db)
         HasIperf3 = r.GetInt32(r.GetOrdinal("has_iperf3")) != 0,
         HasNft = r.GetInt32(r.GetOrdinal("has_nft")) != 0,
         Notes = GetNullableString(r, "notes"),
+        TopologyX = GetNullableDouble(r, "topology_x"),
+        TopologyY = GetNullableDouble(r, "topology_y"),
         LastCheckedUtc = ParseNullableDate(GetNullableString(r, "last_checked_utc")),
         CreatedUtc = DateTimeOffset.Parse(r.GetString(r.GetOrdinal("created_utc")))
     };
@@ -218,6 +243,12 @@ public sealed class ServerRepository(AppDatabase db)
     {
         var ord = r.GetOrdinal(name);
         return r.IsDBNull(ord) ? null : r.GetString(ord);
+    }
+
+    private static double? GetNullableDouble(SqliteDataReader r, string name)
+    {
+        var ord = r.GetOrdinal(name);
+        return r.IsDBNull(ord) ? null : r.GetDouble(ord);
     }
 
     private static DateTimeOffset? ParseNullableDate(string? raw) =>

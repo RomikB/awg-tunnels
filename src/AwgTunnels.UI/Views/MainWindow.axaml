@@ -798,14 +798,17 @@
         <!-- ROUTES (L3 PBR Chains) -->
         <Grid IsVisible="{Binding IsRoutesActive}" RowDefinitions="Auto,Auto,Auto,*" Margin="14,10">
           <!-- Toolbar -->
-          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto" Margin="2,0,0,8">
+          <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" Margin="2,0,0,8">
             <TextBlock Grid.Column="0" Text="МАРШРУТЫ И ЦЕПОЧКИ (L3 PBR · ВАРИАНТ 2Б)" FontSize="11" FontWeight="SemiBold"
                        Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Content="↻ Проверить статус" Margin="0,0,6,0"
+            <Button Grid.Column="2" Content="🔎 Поиск маршрута" Margin="0,0,6,0"
+                    ToolTip.Tip="Найти до 4-х маршрутов с минимальным средним пингом между двумя серверами"
+                    Command="{Binding ShowRouteFinderCommand}" />
+            <Button Grid.Column="3" Content="↻ Проверить статус" Margin="0,0,6,0"
                     Command="{Binding CheckRouteStatusesCommand}" IsEnabled="{Binding !IsBusy}" />
-            <Button Grid.Column="3" Content="+ Маршрут" Margin="0,0,6,0"
+            <Button Grid.Column="4" Content="+ Маршрут" Margin="0,0,6,0"
                     Command="{Binding AddRouteChainCommand}" />
-            <Button Grid.Column="4" Content="⚡ Применить маршруты" Classes="accent"
+            <Button Grid.Column="5" Content="⚡ Применить маршруты" Classes="accent"
                     ToolTip.Tip="Перевести задействованные туннели в transit и синхронизировать ip rule / nftables на всех серверах"
                     Command="{Binding ApplyAllRoutesCommand}" IsEnabled="{Binding !IsBusy}" />
           </Grid>

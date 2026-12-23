@@ -70,6 +70,8 @@ public sealed class AppDatabase
                 has_iperf3 INTEGER NOT NULL DEFAULT 0,
                 has_nft INTEGER NOT NULL DEFAULT 0,
                 notes TEXT NULL,
+                topology_x REAL NULL,
+                topology_y REAL NULL,
                 last_checked_utc TEXT NULL,
                 created_utc TEXT NOT NULL
             );
@@ -200,6 +202,8 @@ public sealed class AppDatabase
         await EnsureColumnExistsAsync(conn, "servers", "backend", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "servers", "has_awg_quick", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "servers", "has_nft", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnExistsAsync(conn, "servers", "topology_x", "REAL NULL", ct);
+        await EnsureColumnExistsAsync(conn, "servers", "topology_y", "REAL NULL", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "is_transit", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_v4_ms", "REAL NULL", ct);
         await EnsureColumnExistsAsync(conn, "tunnels", "last_ping_v6_ms", "REAL NULL", ct);

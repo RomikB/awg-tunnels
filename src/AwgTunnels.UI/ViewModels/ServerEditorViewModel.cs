@@ -190,6 +190,8 @@ public sealed partial class ServerEditorViewModel : ObservableObject
         HasAwg = _original.HasAwg,
         HasIperf3 = _original.HasIperf3,
         Notes = NullIfBlank(Notes),
+        TopologyX = _original.TopologyX,
+        TopologyY = _original.TopologyY,
         LastCheckedUtc = _original.LastCheckedUtc,
         CreatedUtc = _original.CreatedUtc
     };

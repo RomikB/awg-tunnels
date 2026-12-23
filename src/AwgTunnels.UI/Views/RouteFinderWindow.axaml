@@ -1,0 +1,151 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:AwgTunnels.UI.ViewModels"
+        x:Class="AwgTunnels.UI.Views.RouteFinderWindow"
+        x:DataType="vm:RouteFinderViewModel"
+        Title="Поиск оптимального маршрута"
+        Width="680"
+        Height="580"
+        MinWidth="540"
+        MinHeight="400"
+        WindowStartupLocation="CenterOwner"
+        CanResize="True">
+  <DockPanel Margin="16">
+    <!-- Footer -->
+    <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="0,12,0,0">
+      <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center" Margin="0,0,10,0">
+        <TextBlock Text="{Binding IgnoredInfoMessage}"
+                   IsVisible="{Binding HasIgnoredInfo}"
+                   FontSize="11"
+                   Foreground="{DynamicResource TextSubtleBrush}"
+                   TextWrapping="Wrap" />
+        <TextBlock Text="{Binding MissingIngressWarning}"
+                   IsVisible="{Binding HasMissingIngressWarning}"
+                   FontSize="11"
+                   Foreground="{DynamicResource StatusErrorBrush}"
+                   TextWrapping="Wrap" />
+      </StackPanel>
+      <Button Grid.Column="1"
+              Content="Создать маршрут"
+              Classes="accent"
+              Command="{Binding CreateRouteCommand}"
+              IsEnabled="{Binding CanCreateRoute}"
+              VerticalAlignment="Center" />
+    </Grid>
+
+    <!-- Header selectors -->
+    <StackPanel DockPanel.Dock="Top" Spacing="10" Margin="0,0,0,12">
+      <TextBlock Text="Подбор до 4-х маршрутов с минимальным средним пингом (v4/v6)"
+                 FontWeight="SemiBold"
+                 FontSize="14" />
+
+      <Grid ColumnDefinitions="*,14,*">
+        <StackPanel Grid.Column="0" Spacing="4">
+          <TextBlock Text="Начальный сервер" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+          <ComboBox ItemsSource="{Binding Servers}"
+                    SelectedItem="{Binding SelectedStartServer}"
+                    HorizontalAlignment="Stretch">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:RouteFinderServerOption">
+                <TextBlock Text="{Binding Display}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Spacing="4">
+          <TextBlock Text="Конечный сервер" FontSize="12" Foreground="{DynamicResource TextMutedBrush}" />
+          <ComboBox ItemsSource="{Binding Servers}"
+                    SelectedItem="{Binding SelectedEndServer}"
+                    HorizontalAlignment="Stretch">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:RouteFinderServerOption">
+                <TextBlock Text="{Binding Display}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+
+    <!-- Results / status -->
+    <Grid>
+      <Border Classes="card"
+              Background="{DynamicResource SurfaceBannerBrush}"
+              IsVisible="{Binding HasStatusMessage}"
+              VerticalAlignment="Top">
+        <TextBlock Text="{Binding StatusMessage}"
+                   FontSize="12"
+                   Foreground="{DynamicResource TextMutedBrush}"
+                   TextWrapping="Wrap" />
+      </Border>
+
+      <ListBox ItemsSource="{Binding FoundRoutes}"
+               SelectedItem="{Binding SelectedRoute}"
+               IsVisible="{Binding HasFoundRoutes}"
+               Background="Transparent"
+               BorderThickness="0"
+               Padding="0">
+        <ListBox.Styles>
+          <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="6" />
+          </Style>
+        </ListBox.Styles>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:OptimalRouteResultItem">
+            <Border Classes="card" Padding="12,10">
+              <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                  <Border Grid.Column="0"
+                          Background="{DynamicResource NavActiveBrush}"
+                          CornerRadius="4"
+                          Padding="6,2"
+                          Margin="0,0,8,0"
+                          VerticalAlignment="Center">
+                    <TextBlock Text="{Binding RankBadge}" FontSize="11" FontWeight="SemiBold" />
+                  </Border>
+                  <TextBlock Grid.Column="1"
+                             Text="{Binding PathSummary}"
+                             FontFamily="Consolas,Menlo,monospace"
+                             FontSize="13"
+                             FontWeight="SemiBold"
+                             VerticalAlignment="Center"
+                             TextWrapping="Wrap" />
+                  <TextBlock Grid.Column="2"
+                             Text="{Binding HopCountText}"
+                             FontSize="11"
+                             Foreground="{DynamicResource TextSubtleBrush}"
+                             VerticalAlignment="Center"
+                             Margin="10,0" />
+                  <TextBlock Grid.Column="3"
+                             Text="{Binding TotalPingText}"
+                             FontFamily="Consolas,Menlo,monospace"
+                             FontSize="13"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource StatusOkBrush}"
+                             VerticalAlignment="Center" />
+                </Grid>
+
+                <ItemsControl ItemsSource="{Binding HopDetails}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <TextBlock Text="{Binding}"
+                                 FontFamily="Consolas,Menlo,monospace"
+                                 FontSize="11"
+                                 Foreground="{DynamicResource TextMutedBrush}"
+                                 TextWrapping="Wrap"
+                                 Margin="2,1,0,0" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Grid>
+  </DockPanel>
+</Window>

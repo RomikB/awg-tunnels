@@ -201,7 +201,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, AppSettings, Task<Tunnel?>>? OpenTunnelEditorAsync { get; set; }
     public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, IReadOnlyList<IngressNode>, AppSettings, IngressNode?, Task<IngressNode?>>? OpenIngressNodeEditorAsync { get; set; }
     public Func<IngressNode, Server, IReadOnlyList<IngressClient>, AppSettings, IngressClient?, Task<IngressClient?>>? OpenIngressClientEditorAsync { get; set; }
-    public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, IReadOnlyList<IngressNode>, RouteChain?, Task<RouteChain?>>? OpenRouteChainEditorAsync { get; set; }
+    public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, IReadOnlyList<IngressNode>, RouteChain?, RouteFinderSelection?, Task<RouteChain?>>? OpenRouteChainEditorAsync { get; set; }
+    public Func<IReadOnlyList<Server>, IReadOnlyList<Tunnel>, IReadOnlyList<IngressNode>, IReadOnlyCollection<Guid>, Guid?, Guid?, Task<RouteFinderSelection?>>? OpenRouteFinderAsync { get; set; }
     public Func<string, string, string, string, Task>? OpenClientQrWindowAsync { get; set; }
     public Func<string, Task<bool>>? ConfirmDeleteAsync { get; set; }
     public Func<string, Task>? CopyToClipboardAsync { get; set; }
@@ -329,6 +330,38 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (tunnel is null) return;
         SelectedTunnel = tunnel;
         TopologySelectionIsTunnel = true;
+    }
+
+    public async Task SaveTopologyNodePositionAsync(ServerItemViewModel server, double x, double y)
+    {
+        server.Model.TopologyX = x;
+        server.Model.TopologyY = y;
+        try
+        {
+            await _serverRepo.UpdateTopologyPositionAsync(server.Id, x, y);
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Не удалось сохранить позицию '{server.Slug}': {ex.Message}";
+        }
+    }
+
+    public async Task ResetTopologyPositionsAsync()
+    {
+        foreach (var s in _allServers)
+        {
+            s.Model.TopologyX = null;
+            s.Model.TopologyY = null;
+        }
+
+        try
+        {
+            await _serverRepo.ClearAllTopologyPositionsAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusBanner = $"Не удалось сбросить сохранённые позиции: {ex.Message}";
+        }
     }
 
     private void NotifyTopologySelectionFlags()
@@ -1895,6 +1928,36 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task ShowRouteFinderAsync()
+    {
+        if (OpenRouteFinderAsync is null) return;
+        if (_allServers.Count < 2)
+        {
+            StatusBanner = "Для поиска оптимального маршрута нужно минимум два сервера.";
+            return;
+        }
+
+        Guid? initialStart = SelectedRouteChain?.EntryServerId is { } startId && startId != Guid.Empty ? startId : null;
+        Guid? initialEnd = SelectedRouteChain?.ExitServerId is { } endId && endId != Guid.Empty && endId != initialStart ? endId : null;
+
+        var servers = _allServers.Select(s => s.Model).ToList();
+        var tunnels = _allTunnels.Select(t => t.Model).ToList();
+        var ingressNodes = _allIngressNodes.Select(n => n.Model).ToList();
+        var occupiedIngressNodeIds = _allRouteChains.Select(rc => rc.IngressNodeId).ToHashSet();
+
+        var selection = await OpenRouteFinderAsync(servers, tunnels, ingressNodes, occupiedIngressNodeIds, initialStart, initialEnd);
+        if (selection is null || OpenRouteChainEditorAsync is null) return;
+
+        var saved = await OpenRouteChainEditorAsync(servers, tunnels, ingressNodes, null, selection);
+        if (saved is null) return;
+
+        _allRouteChains.Add(saved);
+        RebuildRouteChainsViewModels();
+        SelectedRouteChain = RouteChains.FirstOrDefault(r => r.Id == saved.Id);
+        StatusBanner = $"Маршрут '{saved.Name}' сохранён. Нажмите «Применить маршруты» для активации на серверах.";
+    }
+
+    [RelayCommand]
     private async Task AddRouteChainAsync()
     {
         if (OpenRouteChainEditorAsync is null) return;
@@ -1908,6 +1971,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _allServers.Select(s => s.Model).ToList(),
             _allTunnels.Select(t => t.Model).ToList(),
             _allIngressNodes.Select(n => n.Model).ToList(),
+            null,
             null);
         if (saved is null) return;
 
@@ -1928,7 +1992,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _allServers.Select(s => s.Model).ToList(),
             _allTunnels.Select(t => t.Model).ToList(),
             _allIngressNodes.Select(n => n.Model).ToList(),
-            item.Model);
+            item.Model,
+            null);
         if (saved is null) return;
 
         foreach (var sid in oldServerIds)

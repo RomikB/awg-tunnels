@@ -27,6 +27,7 @@ public partial class MainWindow : Window
         vm.OpenIngressNodeEditorAsync = OpenIngressNodeEditorAsync;
         vm.OpenIngressClientEditorAsync = OpenIngressClientEditorAsync;
         vm.OpenRouteChainEditorAsync = OpenRouteChainEditorAsync;
+        vm.OpenRouteFinderAsync = OpenRouteFinderAsync;
         vm.OpenClientQrWindowAsync = OpenClientQrWindowAsync;
         vm.ConfirmDeleteAsync = ConfirmDeleteAsync;
         vm.CopyToClipboardAsync = text => Clipboard?.SetTextAsync(text) ?? Task.CompletedTask;
@@ -38,6 +39,8 @@ public partial class MainWindow : Window
 
         TopologyCanvasControl.ServerClicked += s => vm.FocusTopologyServer(s);
         TopologyCanvasControl.TunnelClicked += t => vm.FocusTopologyTunnel(t);
+        TopologyCanvasControl.NodePositionChanged += (s, x, y) => _ = vm.SaveTopologyNodePositionAsync(s, x, y);
+        TopologyCanvasControl.LayoutResetRequested += () => _ = vm.ResetTopologyPositionsAsync();
     }
 
     private async Task<Server?> OpenServerEditorAsync(Server server, bool isNew, AppSettings settings)
@@ -99,12 +102,26 @@ public partial class MainWindow : Window
         IReadOnlyList<Server> servers,
         IReadOnlyList<Tunnel> tunnels,
         IReadOnlyList<IngressNode> ingressNodes,
-        RouteChain? editingChain)
+        RouteChain? editingChain,
+        RouteFinderSelection? initialSelection)
     {
         if (DataContext is not MainWindowViewModel mainVm) return null;
-        var editorVm = new RouteChainEditorViewModel(servers, tunnels, ingressNodes, mainVm.RouteChainRepo, editingChain);
+        var editorVm = new RouteChainEditorViewModel(servers, tunnels, ingressNodes, mainVm.RouteChainRepo, editingChain, initialSelection);
         var dialog = new RouteChainEditorWindow { DataContext = editorVm };
         return await dialog.ShowDialog<RouteChain?>(this);
+    }
+
+    private async Task<RouteFinderSelection?> OpenRouteFinderAsync(
+        IReadOnlyList<Server> servers,
+        IReadOnlyList<Tunnel> tunnels,
+        IReadOnlyList<IngressNode> ingressNodes,
+        IReadOnlyCollection<Guid> occupiedIngressNodeIds,
+        Guid? initialStartServerId,
+        Guid? initialEndServerId)
+    {
+        var finderVm = new RouteFinderViewModel(servers, tunnels, ingressNodes, occupiedIngressNodeIds, initialStartServerId, initialEndServerId);
+        var dialog = new RouteFinderWindow { DataContext = finderVm };
+        return await dialog.ShowDialog<RouteFinderSelection?>(this);
     }
 
     private async Task OpenClientQrWindowAsync(string clientName, string nodeInterfaceName, string serverSlug, string configText)

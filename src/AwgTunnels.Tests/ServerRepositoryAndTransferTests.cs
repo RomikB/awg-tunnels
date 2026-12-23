@@ -160,4 +160,29 @@ public sealed class ServerRepositoryAndTransferTests : IDisposable
         Assert.NotNull(restored);
         Assert.Equal("wg-nl1-pub", restored.WgPublicKey);
     }
+
+    [Fact]
+    public async Task TopologyPositions_PersistUpdateClearAndExportCorrectly()
+    {
+        await _db.InitializeAsync();
+        var s = new Server { Slug = "de1", Name = "DE1", Ipv4Address = "1.1.1.1" };
+        await _serverRepo.UpsertAsync(s);
+
+        await _serverRepo.UpdateTopologyPositionAsync(s.Id, 240.5, 180.25);
+        var loaded = await _serverRepo.GetByIdAsync(s.Id);
+        Assert.Equal(240.5, loaded!.TopologyX);
+        Assert.Equal(180.25, loaded.TopologyY);
+
+        // Editing server preserves topology coordinates when passed back via Upsert
+        loaded.Name = "DE1 Renamed";
+        await _serverRepo.UpsertAsync(loaded);
+        var afterEdit = await _serverRepo.GetByIdAsync(s.Id);
+        Assert.Equal(240.5, afterEdit!.TopologyX);
+        Assert.Equal(180.25, afterEdit.TopologyY);
+
+        await _serverRepo.ClearAllTopologyPositionsAsync();
+        var afterClear = await _serverRepo.GetByIdAsync(s.Id);
+        Assert.Null(afterClear!.TopologyX);
+        Assert.Null(afterClear.TopologyY);
+    }
 }

@@ -23,6 +23,8 @@ public sealed class Server
     public bool HasIperf3 { get; set; }
     public bool HasNft { get; set; }
     public string? Notes { get; set; }
+    public double? TopologyX { get; set; }
+    public double? TopologyY { get; set; }
     public DateTimeOffset? LastCheckedUtc { get; set; }
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
 
@@ -64,6 +66,8 @@ public sealed class Server
         HasIperf3 = HasIperf3,
         HasNft = HasNft,
         Notes = Notes,
+        TopologyX = TopologyX,
+        TopologyY = TopologyY,
         LastCheckedUtc = LastCheckedUtc,
         CreatedUtc = CreatedUtc
     };

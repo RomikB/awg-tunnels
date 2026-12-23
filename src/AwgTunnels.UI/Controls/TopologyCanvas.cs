@@ -89,6 +89,8 @@ public sealed class TopologyCanvas : Control
 
     public event Action<ServerItemViewModel>? ServerClicked;
     public event Action<TunnelItemViewModel>? TunnelClicked;
+    public event Action<ServerItemViewModel, double, double>? NodePositionChanged;
+    public event Action? LayoutResetRequested;
 
     private readonly Dictionary<Guid, Point> _nodePositions = [];
     private readonly List<RenderedEdge> _renderedEdges = [];
@@ -101,7 +103,9 @@ public sealed class TopologyCanvas : Control
     private double _zoom = 1.0;
 
     private Guid? _draggingNodeId;
+    private ServerItemViewModel? _draggingServer;
     private Point _dragNodeStartWorld;
+    private Point _dragInitialCenter;
     private bool _isPanning;
     private Point _lastPointerScreen;
     private Point _pressScreen;
@@ -153,6 +157,7 @@ public sealed class TopologyCanvas : Control
         _panOffset = new Point(0, 0);
         _zoom = 1.0;
         EnsureNodePositions(forceReset: true);
+        LayoutResetRequested?.Invoke();
         InvalidateVisual();
     }
 
@@ -237,15 +242,12 @@ public sealed class TopologyCanvas : Control
     private void EnsureNodePositions(bool forceReset = false)
     {
         var serverList = Servers?.ToList() ?? [];
-        var validIds = serverList.Select(s => s.Id).ToHashSet();
 
-        foreach (var staleId in _nodePositions.Keys.Where(id => !validIds.Contains(id)).ToList())
-            _nodePositions.Remove(staleId);
-
+        // Do NOT prune _nodePositions when Servers is temporarily empty (e.g. during ApplyFilter's Servers.Clear()).
         if (serverList.Count == 0)
             return;
 
-        if (forceReset || _nodePositions.Count == 0)
+        if (forceReset)
         {
             var layout = TopologyLayoutHelper.ComputeAutoLayout(
                 serverList.Select(s => s.Id).ToList(),
@@ -256,8 +258,25 @@ public sealed class TopologyCanvas : Control
             return;
         }
 
-        // Place any newly added servers on a fresh layout slot without disturbing dragged nodes.
-        var missing = serverList.Where(s => !_nodePositions.ContainsKey(s.Id)).ToList();
+        // First restore any persisted coordinates from Server.TopologyX / TopologyY for nodes not yet placed in memory.
+        var missing = new List<ServerItemViewModel>();
+        foreach (var s in serverList)
+        {
+            if (_nodePositions.ContainsKey(s.Id))
+                continue;
+
+            if (s.Model.TopologyX.HasValue && s.Model.TopologyY.HasValue &&
+                double.IsFinite(s.Model.TopologyX.Value) && double.IsFinite(s.Model.TopologyY.Value))
+            {
+                _nodePositions[s.Id] = new Point(s.Model.TopologyX.Value, s.Model.TopologyY.Value);
+            }
+            else
+            {
+                missing.Add(s);
+            }
+        }
+
+        // Place only servers without saved positions on fresh auto-layout slots without disturbing placed nodes.
         if (missing.Count == 0)
             return;
 
@@ -293,6 +312,8 @@ public sealed class TopologyCanvas : Control
             if (rect.Contains(world))
             {
                 _draggingNodeId = s.Id;
+                _draggingServer = s;
+                _dragInitialCenter = center;
                 _dragNodeStartWorld = world - center;
                 SelectedServer = s;
                 ServerClicked?.Invoke(s);
@@ -349,7 +370,18 @@ public sealed class TopologyCanvas : Control
         base.OnPointerReleased(e);
         if (_draggingNodeId.HasValue || _isPanning)
         {
+            if (_draggingNodeId.HasValue && _draggingServer is not null &&
+                _nodePositions.TryGetValue(_draggingNodeId.Value, out var finalCenter))
+            {
+                if (Math.Abs(finalCenter.X - _dragInitialCenter.X) > 0.5 ||
+                    Math.Abs(finalCenter.Y - _dragInitialCenter.Y) > 0.5)
+                {
+                    NodePositionChanged?.Invoke(_draggingServer, Math.Round(finalCenter.X, 1), Math.Round(finalCenter.Y, 1));
+                }
+            }
+
             _draggingNodeId = null;
+            _draggingServer = null;
             _isPanning = false;
             e.Pointer.Capture(null);
             e.Handled = true;
