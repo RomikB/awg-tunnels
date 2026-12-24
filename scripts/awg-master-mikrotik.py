@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-SCRIPT_VERSION = "0.9.2"
+SCRIPT_VERSION = "0.9.3"
 SELF_PATH = "/usr/local/sbin/awg-master-mikrotik"
 DEFAULT_REPO = "RomikB/awg-tunnels"
 DEFAULT_REF = "main"
@@ -597,9 +597,11 @@ def build_peer_payload(iface: str, peer: dict[str, Any]) -> dict[str, Any]:
     if ep is not None:
         payload["endpoint-address"] = ep[0]
         payload["endpoint-port"] = str(ep[1])
+        payload["responder"] = "false"
     else:
         payload["endpoint-address"] = ""
         payload["endpoint-port"] = "0"
+        payload["responder"] = "true"
     ka = peer.get("keepalive") or 0
     payload["persistent-keepalive"] = f"{ka}s" if ka > 0 else "0s"
     if peer.get("psk"):
