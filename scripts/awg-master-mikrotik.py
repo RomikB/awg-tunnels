@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-SCRIPT_VERSION = "0.9.3"
+SCRIPT_VERSION = "0.9.4"
 SELF_PATH = "/usr/local/sbin/awg-master-mikrotik"
 DEFAULT_REPO = "RomikB/awg-tunnels"
 DEFAULT_REF = "main"
@@ -34,6 +34,8 @@ ROUTING_CONF = f"{STATE_DIR}/mikrotik-routing.conf"
 TAG_PREFIX = "awg-tunnels:"
 ROUTE_TAG_PREFIX = f"{TAG_PREFIX}route:"
 FW_INPUT_COMMENT = f"{TAG_PREFIX}fw:wg-in"
+CLIENT_ADDR_LIST = "awg-tunnels-clients"
+OUT_IFACE_LIST = "awg-tunnels-out"
 RETURN_TABLE_NAME = "awg-return"
 FWD_TABLE_PREFIX = "awg-fwd-"
 FORWARD_TABLE_MIN = 200
@@ -405,10 +407,10 @@ def parse_port_list(raw: str | None) -> list[int]:
     return sorted(ports)
 
 
-def find_last_input_drop_id(rules: list[dict[str, Any]]) -> str | None:
+def find_last_chain_drop_id(rules: list[dict[str, Any]], chain: str) -> str | None:
     anchor_id: str | None = None
     for rule in rules:
-        if rule.get("chain") != "input":
+        if rule.get("chain") != chain:
             continue
         if rule.get("action") not in ("drop", "reject"):
             continue
@@ -420,6 +422,10 @@ def find_last_input_drop_id(rules: list[dict[str, Any]]) -> str | None:
         if isinstance(rid, str) and rid:
             anchor_id = rid
     return anchor_id
+
+
+def find_last_input_drop_id(rules: list[dict[str, Any]]) -> str | None:
+    return find_last_chain_drop_id(rules, "input")
 
 
 def get_managed_iface_listen_port(client: RouterOsClient, iface: str, skip_nofw: bool = False) -> int | None:
@@ -1118,6 +1124,13 @@ def ensure_routing_table(client: RouterOsClient, name: str, existing_names: set[
     existing_names.add(name)
 
 
+def ensure_interface_list(client: RouterOsClient, name: str) -> None:
+    existing = client.get("interface/list", {"name": name}) or []
+    if existing:
+        return
+    client.put("interface/list", {"name": name, "comment": f"{TAG_PREFIX}route:list"})
+
+
 def clear_managed_routing(client: RouterOsClient) -> None:
     for path in (
         "routing/rule",
@@ -1129,6 +1142,10 @@ def clear_managed_routing(client: RouterOsClient) -> None:
         "ipv6/firewall/filter",
         "ip/firewall/nat",
         "ipv6/firewall/nat",
+        "ip/firewall/address-list",
+        "ipv6/firewall/address-list",
+        "interface/list/member",
+        "interface/list",
     ):
         try:
             items = client.get(path) or []
@@ -1272,27 +1289,13 @@ def apply_routing_manifest(manifest: str, persist: bool, json_mode: bool) -> Non
         except RouterOsError:
             pass
 
-    # Cross-subnet isolation
-    for fam_path, cidrs in (("ip/firewall/filter", v4_cidrs), ("ipv6/firewall/filter", v6_cidrs)):
-        if len(cidrs) >= 2:
-            for a in cidrs:
-                for b in cidrs:
-                    if a == b:
-                        continue
-                    client.put(
-                        fam_path,
-                        {
-                            "chain": "forward",
-                            "src-address": a,
-                            "dst-address": b,
-                            "action": "drop",
-                            "comment": f"{TAG_PREFIX}route:isolate",
-                        },
-                    )
-
-    # EXIT masquerade / NAT66
+    # EXIT masquerade / NAT66 (resolve WAN interfaces first so they can be added to awg-tunnels-out)
     wan_v4 = cfg.wan_v4 or detect_default_wan(client, ipv6=False)
     wan_v6 = cfg.wan_v6 or detect_default_wan(client, ipv6=True)
+    out_ifaces: list[str] = []
+    for _, iface, _, _ in forwards:
+        add_unique(out_ifaces, iface)
+
     applied_exit = 0
     for cidr, wan in exits:
         if is_ipv6_cidr(cidr):
@@ -1300,6 +1303,7 @@ def apply_routing_manifest(manifest: str, persist: bool, json_mode: bool) -> Non
             if not target_wan:
                 warnings.append(f"IPv6 default route not found for EXIT {cidr} (NAT66 skipped)")
                 continue
+            add_unique(out_ifaces, target_wan)
             client.put(
                 "ipv6/firewall/nat",
                 {
@@ -1316,6 +1320,7 @@ def apply_routing_manifest(manifest: str, persist: bool, json_mode: bool) -> Non
             if not target_wan:
                 warnings.append(f"IPv4 default route not found for EXIT {cidr} (masquerade skipped)")
                 continue
+            add_unique(out_ifaces, target_wan)
             client.put(
                 "ip/firewall/nat",
                 {
@@ -1327,6 +1332,66 @@ def apply_routing_manifest(manifest: str, persist: bool, json_mode: bool) -> Non
                 },
             )
             applied_exit += 1
+
+    # Grouped firewall lists + rules (isolate + forward allow placed before last active forward drop/reject)
+    if out_ifaces and (v4_cidrs or v6_cidrs):
+        try:
+            ensure_interface_list(client, OUT_IFACE_LIST)
+            for out_iface in out_ifaces:
+                client.put(
+                    "interface/list/member",
+                    {
+                        "list": OUT_IFACE_LIST,
+                        "interface": out_iface,
+                        "comment": f"{TAG_PREFIX}route:out",
+                    },
+                )
+        except RouterOsError as exc:
+            warnings.append(f"Failed to configure interface-list '{OUT_IFACE_LIST}': {exc}")
+
+    for addr_list_path, filter_path, cidrs, fam_label in (
+        ("ip/firewall/address-list", "ip/firewall/filter", v4_cidrs, "IPv4"),
+        ("ipv6/firewall/address-list", "ipv6/firewall/filter", v6_cidrs, "IPv6"),
+    ):
+        if not cidrs:
+            continue
+        try:
+            for cidr in cidrs:
+                client.put(
+                    addr_list_path,
+                    {
+                        "list": CLIENT_ADDR_LIST,
+                        "address": cidr,
+                        "comment": f"{TAG_PREFIX}route:clients",
+                    },
+                )
+            rules = client.get(filter_path) or []
+            anchor_id = find_last_chain_drop_id(rules, "forward")
+
+            isolate_payload: dict[str, Any] = {
+                "chain": "forward",
+                "src-address-list": CLIENT_ADDR_LIST,
+                "dst-address-list": CLIENT_ADDR_LIST,
+                "action": "drop",
+                "comment": f"{TAG_PREFIX}route:isolate",
+            }
+            if anchor_id:
+                isolate_payload["place-before"] = anchor_id
+            client.post(f"{filter_path}/add", isolate_payload)
+
+            if out_ifaces:
+                allow_payload: dict[str, Any] = {
+                    "chain": "forward",
+                    "src-address-list": CLIENT_ADDR_LIST,
+                    "out-interface-list": OUT_IFACE_LIST,
+                    "action": "accept",
+                    "comment": f"{TAG_PREFIX}route:fwd-allow",
+                }
+                if anchor_id:
+                    allow_payload["place-before"] = anchor_id
+                client.post(f"{filter_path}/add", allow_payload)
+        except RouterOsError as exc:
+            warnings.append(f"{fam_label} forward firewall rules skipped: {exc}")
 
     if persist:
         os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
