@@ -128,6 +128,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private BenchmarkPreset? _selectedBenchmarkPreset;
     [ObservableProperty] private string _selectedPresetDescription = string.Empty;
     [ObservableProperty] private bool _swapBenchmarkRoles;
+    [ObservableProperty] private bool _canSwapBenchmarkRoles = true;
     [ObservableProperty] private string _benchmarkRolesSummary = "Выберите туннель.";
     [ObservableProperty] private int _benchmarkAddressFamilyIndex; // 0: v4, 1: v6
     [ObservableProperty] private BenchmarkDirectionOption _selectedBenchmarkDirection;
@@ -1113,7 +1114,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void ToggleSwapBenchmarkRoles() => SwapBenchmarkRoles = !SwapBenchmarkRoles;
+    private void ToggleSwapBenchmarkRoles()
+    {
+        if (!CanSwapBenchmarkRoles)
+            return;
+        SwapBenchmarkRoles = !SwapBenchmarkRoles;
+    }
 
     [RelayCommand]
     private async Task RunBenchmarkAsync()
@@ -1429,6 +1435,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var t = SelectedBenchmarkTunnel;
         if (t is null)
         {
+            CanSwapBenchmarkRoles = true;
             BenchmarkRolesSummary = "Выберите туннель.";
             BenchmarkDirectionOptions[0].Label = "A → B (от клиента к серверу)";
             BenchmarkDirectionOptions[1].Label = "B → A (reverse -R)";
@@ -1437,17 +1444,50 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        var serverA = _allServers.FirstOrDefault(s => s.Id == t.Model.ServerAId)?.Model;
+        var serverB = _allServers.FirstOrDefault(s => s.Id == t.Model.ServerBId)?.Model;
+        var aIsMikroTik = serverA?.Backend == ServerBackend.MikroTik;
+        var bIsMikroTik = serverB?.Backend == ServerBackend.MikroTik;
+
+        if (aIsMikroTik && bIsMikroTik)
+        {
+            CanSwapBenchmarkRoles = false;
+            BenchmarkRolesSummary = "Тестирование iperf3 между двумя MikroTik не поддерживается.";
+            BenchmarkDirectionOptions[0].Label = $"{t.ServerASlug} → {t.ServerBSlug}";
+            BenchmarkDirectionOptions[1].Label = $"{t.ServerBSlug} → {t.ServerASlug}";
+            BenchmarkDirectionOptions[2].Label = "Обе стороны по очереди";
+            BenchmarkDirectionOptions[3].Label = "Одновременно (bidir)";
+            return;
+        }
+
+        var effectiveSwap = SwapBenchmarkRoles;
+        var isMikroTikForced = false;
+        if (serverA is not null && serverB is not null)
+        {
+            var roles = BenchmarkOrchestrator.ResolveRoles(serverA, serverB, SwapBenchmarkRoles);
+            effectiveSwap = roles.EffectiveSwap;
+            isMikroTikForced = roles.IsMikroTikForced;
+        }
+
+        CanSwapBenchmarkRoles = !isMikroTikForced;
+        if (isMikroTikForced && BenchmarkAddressFamilyIndex == 1)
+        {
+            BenchmarkAddressFamilyIndex = 0;
+            return;
+        }
+
         var useV6 = BenchmarkAddressFamilyIndex == 1;
-        var clientSlug = SwapBenchmarkRoles ? t.ServerBSlug : t.ServerASlug;
-        var serverSlug = SwapBenchmarkRoles ? t.ServerASlug : t.ServerBSlug;
-        var clientIp = SwapBenchmarkRoles
+        var clientSlug = effectiveSwap ? t.ServerBSlug : t.ServerASlug;
+        var serverSlug = effectiveSwap ? t.ServerASlug : t.ServerBSlug;
+        var clientIp = effectiveSwap
             ? (useV6 ? t.Model.Ipv6BHost : t.Model.Ipv4BHost)
             : (useV6 ? t.Model.Ipv6AHost : t.Model.Ipv4AHost);
-        var serverIp = SwapBenchmarkRoles
+        var serverIp = effectiveSwap
             ? (useV6 ? t.Model.Ipv6AHost : t.Model.Ipv4AHost)
             : (useV6 ? t.Model.Ipv6BHost : t.Model.Ipv4BHost);
+        var relayHint = isMikroTikForced ? " [relay, только IPv4]" : string.Empty;
 
-        BenchmarkRolesSummary = $"Клиент iperf3 (-c): {clientSlug} ({clientIp})   ⇄   Сервер iperf3 (-s): {serverSlug} ({serverIp})";
+        BenchmarkRolesSummary = $"Клиент iperf3 (-c): {clientSlug}{relayHint} ({clientIp})   ⇄   Сервер iperf3 (-s): {serverSlug} ({serverIp})";
 
         BenchmarkDirectionOptions[0].Label = $"{clientSlug} → {serverSlug} (от клиента к серверу)";
         BenchmarkDirectionOptions[1].Label = $"{serverSlug} → {clientSlug} (reverse -R)";

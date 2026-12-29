@@ -226,6 +226,148 @@ public sealed class BenchmarkTests : IDisposable
     }
 
     [Fact]
+    public async Task Orchestrator_MikroTikA_LinuxB_ForcesMikroTikAsClientEvenWhenSwapped()
+    {
+        await _db.InitializeAsync();
+        var sA = new Server { Slug = "mt1", Name = "MikroTik", Ipv4Address = "1.1.1.1", Backend = ServerBackend.MikroTik };
+        var sB = new Server { Slug = "nl1", Name = "NL", Ipv4Address = "2.2.2.2", Backend = ServerBackend.Linux };
+        await _serverRepo.UpsertAsync(sA);
+        await _serverRepo.UpsertAsync(sB);
+
+        var tunnel = TunnelOrchestrator.BuildDraft(sA, sB, TunnelDirection.AToB, TransportAddressFamily.Ipv4, new AppSettings(), []);
+        await _tunnelRepo.UpsertAsync(tunnel);
+
+        var fake = new FakeBenchmarkSshClient();
+        var orch = new BenchmarkOrchestrator(fake, _benchmarkRepo);
+        var request = new BenchmarkMatrixRequest
+        {
+            Tunnel = tunnel,
+            DirectionMode = BenchmarkDirectionMode.BothSequential,
+            Protocol = BenchmarkProtocol.Tcp,
+            AddressFamily = BenchmarkAddressFamily.Ipv4,
+            SwapClientServer = true,
+            DurationSeconds = 2,
+            PacketLengths = [null],
+            TargetBitrates = [null]
+        };
+
+        var runs = await orch.RunMatrixAsync(request, sA, sB, new AppSettings());
+
+        Assert.Equal(2, runs.Count);
+        Assert.All(fake.ServerCalls, c =>
+        {
+            Assert.Equal("nl1", c.Slug);
+            Assert.Equal(tunnel.Ipv4BHost, c.BindIp);
+        });
+        Assert.All(fake.ClientCalls, c =>
+        {
+            Assert.Equal("mt1", c.Slug);
+            Assert.Equal(tunnel.Ipv4AHost, c.Request.BindIp);
+            Assert.Equal(tunnel.Ipv4BHost, c.Request.TargetIp);
+        });
+        Assert.Equal("forward", runs[0].Direction);
+        Assert.Equal("reverse", runs[1].Direction);
+    }
+
+    [Fact]
+    public async Task Orchestrator_LinuxA_MikroTikB_ForcesMikroTikAsClientAndNormalizesDirection()
+    {
+        await _db.InitializeAsync();
+        var sA = new Server { Slug = "de1", Name = "DE", Ipv4Address = "1.1.1.1", Backend = ServerBackend.Linux };
+        var sB = new Server { Slug = "mt1", Name = "MikroTik", Ipv4Address = "2.2.2.2", Backend = ServerBackend.MikroTik };
+        await _serverRepo.UpsertAsync(sA);
+        await _serverRepo.UpsertAsync(sB);
+
+        var tunnel = TunnelOrchestrator.BuildDraft(sA, sB, TunnelDirection.AToB, TransportAddressFamily.Ipv4, new AppSettings(), []);
+        await _tunnelRepo.UpsertAsync(tunnel);
+
+        var fake = new FakeBenchmarkSshClient();
+        var orch = new BenchmarkOrchestrator(fake, _benchmarkRepo);
+        var request = new BenchmarkMatrixRequest
+        {
+            Tunnel = tunnel,
+            DirectionMode = BenchmarkDirectionMode.BothSequential,
+            Protocol = BenchmarkProtocol.Tcp,
+            AddressFamily = BenchmarkAddressFamily.Ipv4,
+            SwapClientServer = false,
+            DurationSeconds = 2,
+            PacketLengths = [null],
+            TargetBitrates = [null]
+        };
+
+        var runs = await orch.RunMatrixAsync(request, sA, sB, new AppSettings());
+
+        Assert.Equal(2, runs.Count);
+        Assert.All(fake.ServerCalls, c =>
+        {
+            Assert.Equal("de1", c.Slug);
+            Assert.Equal(tunnel.Ipv4AHost, c.BindIp);
+        });
+        Assert.All(fake.ClientCalls, c =>
+        {
+            Assert.Equal("mt1", c.Slug);
+            Assert.Equal(tunnel.Ipv4BHost, c.Request.BindIp);
+            Assert.Equal(tunnel.Ipv4AHost, c.Request.TargetIp);
+        });
+        Assert.Equal("reverse", runs[0].Direction);
+        Assert.Equal("forward", runs[1].Direction);
+    }
+
+    [Fact]
+    public async Task Orchestrator_MikroTikTunnel_Ipv6_ThrowsInvalidOperationException()
+    {
+        await _db.InitializeAsync();
+        var sA = new Server { Slug = "mt1", Name = "MikroTik", Ipv4Address = "1.1.1.1", Backend = ServerBackend.MikroTik };
+        var sB = new Server { Slug = "nl1", Name = "NL", Ipv4Address = "2.2.2.2", Backend = ServerBackend.Linux };
+        await _serverRepo.UpsertAsync(sA);
+        await _serverRepo.UpsertAsync(sB);
+
+        var tunnel = TunnelOrchestrator.BuildDraft(sA, sB, TunnelDirection.AToB, TransportAddressFamily.Ipv4, new AppSettings(), []);
+        await _tunnelRepo.UpsertAsync(tunnel);
+
+        var fake = new FakeBenchmarkSshClient();
+        var orch = new BenchmarkOrchestrator(fake, _benchmarkRepo);
+        var request = new BenchmarkMatrixRequest
+        {
+            Tunnel = tunnel,
+            DirectionMode = BenchmarkDirectionMode.Forward,
+            Protocol = BenchmarkProtocol.Tcp,
+            AddressFamily = BenchmarkAddressFamily.Ipv6,
+            DurationSeconds = 2
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orch.RunMatrixAsync(request, sA, sB, new AppSettings()));
+    }
+
+    [Fact]
+    public async Task Orchestrator_BothMikroTik_ThrowsInvalidOperationException()
+    {
+        await _db.InitializeAsync();
+        var sA = new Server { Slug = "mt1", Name = "MT1", Ipv4Address = "1.1.1.1", Backend = ServerBackend.MikroTik };
+        var sB = new Server { Slug = "mt2", Name = "MT2", Ipv4Address = "2.2.2.2", Backend = ServerBackend.MikroTik };
+        await _serverRepo.UpsertAsync(sA);
+        await _serverRepo.UpsertAsync(sB);
+
+        var tunnel = TunnelOrchestrator.BuildDraft(sA, sB, TunnelDirection.AToB, TransportAddressFamily.Ipv4, new AppSettings(), []);
+        await _tunnelRepo.UpsertAsync(tunnel);
+
+        var fake = new FakeBenchmarkSshClient();
+        var orch = new BenchmarkOrchestrator(fake, _benchmarkRepo);
+        var request = new BenchmarkMatrixRequest
+        {
+            Tunnel = tunnel,
+            DirectionMode = BenchmarkDirectionMode.Forward,
+            Protocol = BenchmarkProtocol.Tcp,
+            AddressFamily = BenchmarkAddressFamily.Ipv4,
+            DurationSeconds = 2
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            orch.RunMatrixAsync(request, sA, sB, new AppSettings()));
+    }
+
+    [Fact]
     public void BenchmarkPresets_ContainsSixValidDiagnosticPresets()
     {
         Assert.Equal(6, BenchmarkPresets.All.Count);

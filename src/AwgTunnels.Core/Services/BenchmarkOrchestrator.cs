@@ -5,10 +5,34 @@ namespace AwgTunnels.Core.Services;
 
 public sealed record BenchmarkMatrixStep(string Direction, string? PacketLength, string? TargetBitrate);
 
+public sealed record ResolvedBenchmarkRoles(
+    Server ClientServer,
+    Server ListenerServer,
+    bool EffectiveSwap,
+    bool IsMikroTikForced);
+
 public sealed class BenchmarkOrchestrator(
     ISshMasterClient sshClient,
     BenchmarkRepository benchmarkRepo)
 {
+    public static ResolvedBenchmarkRoles ResolveRoles(Server serverA, Server serverB, bool swapRequested)
+    {
+        var aIsMikroTik = serverA.Backend == ServerBackend.MikroTik;
+        var bIsMikroTik = serverB.Backend == ServerBackend.MikroTik;
+
+        if (aIsMikroTik && bIsMikroTik)
+            throw new InvalidOperationException("Тестирование iperf3 между двумя MikroTik не поддерживается.");
+
+        if (aIsMikroTik)
+            return new ResolvedBenchmarkRoles(serverA, serverB, EffectiveSwap: false, IsMikroTikForced: true);
+
+        if (bIsMikroTik)
+            return new ResolvedBenchmarkRoles(serverB, serverA, EffectiveSwap: true, IsMikroTikForced: true);
+
+        return swapRequested
+            ? new ResolvedBenchmarkRoles(serverB, serverA, EffectiveSwap: true, IsMikroTikForced: false)
+            : new ResolvedBenchmarkRoles(serverA, serverB, EffectiveSwap: false, IsMikroTikForced: false);
+    }
     public static List<BenchmarkMatrixStep> ExpandMatrix(BenchmarkMatrixRequest request)
     {
         var directions = request.DirectionMode switch
@@ -62,16 +86,20 @@ public sealed class BenchmarkOrchestrator(
         Action<BenchmarkRun>? onRunCompleted = null,
         CancellationToken ct = default)
     {
+        var roles = ResolveRoles(serverA, serverB, request.SwapClientServer);
+        var useIpv6 = request.AddressFamily == BenchmarkAddressFamily.Ipv6;
+        if (roles.IsMikroTikForced && useIpv6)
+            throw new InvalidOperationException("Для туннелей с MikroTik тестирование iperf3 поддерживается только по IPv4.");
+
         var steps = ExpandMatrix(request);
         var results = new List<BenchmarkRun>(steps.Count);
 
-        var useIpv6 = request.AddressFamily == BenchmarkAddressFamily.Ipv6;
-        var clientServer = request.SwapClientServer ? serverB : serverA;
-        var listenerServer = request.SwapClientServer ? serverA : serverB;
-        var bindIp = request.SwapClientServer
+        var clientServer = roles.ClientServer;
+        var listenerServer = roles.ListenerServer;
+        var bindIp = roles.EffectiveSwap
             ? (useIpv6 ? request.Tunnel.Ipv6BHost : request.Tunnel.Ipv4BHost)
             : (useIpv6 ? request.Tunnel.Ipv6AHost : request.Tunnel.Ipv4AHost);
-        var targetIp = request.SwapClientServer
+        var targetIp = roles.EffectiveSwap
             ? (useIpv6 ? request.Tunnel.Ipv6AHost : request.Tunnel.Ipv4AHost)
             : (useIpv6 ? request.Tunnel.Ipv6BHost : request.Tunnel.Ipv4BHost);
         var afLabel = useIpv6 ? "v6" : "v4";
@@ -120,7 +148,7 @@ public sealed class BenchmarkOrchestrator(
 
             // Normalize stored direction relative to tunnel's (A, B) servers.
             var storedDirection = step.Direction;
-            if (request.SwapClientServer)
+            if (roles.EffectiveSwap)
             {
                 storedDirection = step.Direction switch
                 {

@@ -15,16 +15,20 @@ import os
 import py_compile
 import re
 import shutil
+import signal
+import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from typing import Any
 
-SCRIPT_VERSION = "0.9.4"
+SCRIPT_VERSION = "0.9.6"
 SELF_PATH = "/usr/local/sbin/awg-master-mikrotik"
 DEFAULT_REPO = "RomikB/awg-tunnels"
 DEFAULT_REF = "main"
@@ -33,7 +37,10 @@ CONFIG_PATH = f"{STATE_DIR}/mikrotik.conf"
 ROUTING_CONF = f"{STATE_DIR}/mikrotik-routing.conf"
 TAG_PREFIX = "awg-tunnels:"
 ROUTE_TAG_PREFIX = f"{TAG_PREFIX}route:"
+BENCH_TAG_PREFIX = f"{TAG_PREFIX}bench:"
 FW_INPUT_COMMENT = f"{TAG_PREFIX}fw:wg-in"
+FW_MANGLE_BYPASS_SRC_COMMENT = f"{TAG_PREFIX}fw:mangle-bypass-src"
+FW_MANGLE_BYPASS_DST_COMMENT = f"{TAG_PREFIX}fw:mangle-bypass-dst"
 CLIENT_ADDR_LIST = "awg-tunnels-clients"
 OUT_IFACE_LIST = "awg-tunnels-out"
 RETURN_TABLE_NAME = "awg-return"
@@ -49,6 +56,8 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 DURATION_RE = re.compile(r"(?:(\d+)w)?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?(?:(\d+)us)?")
 HOST_RE = re.compile(r"^[A-Za-z0-9.-]+$")
+LENGTH_RE = re.compile(r"^[0-9]+[KMGkmg]?$")
+BITRATE_RE = re.compile(r"^[0-9]+(\.[0-9]+)?[KMGkmg]?$")
 
 
 def json_fail(json_mode: bool, message: str, exit_code: int = 1) -> None:
@@ -381,6 +390,10 @@ def is_managed_route_comment(comment: str | None) -> bool:
     return isinstance(comment, str) and comment.startswith(ROUTE_TAG_PREFIX)
 
 
+def is_bench_comment(comment: str | None) -> bool:
+    return isinstance(comment, str) and comment.startswith(BENCH_TAG_PREFIX)
+
+
 def iface_comment(iface: str, no_firewall: bool = False) -> str:
     base = f"{TAG_PREFIX}iface:{iface}"
     return f"{base}:nofw" if no_firewall else base
@@ -426,6 +439,62 @@ def find_last_chain_drop_id(rules: list[dict[str, Any]], chain: str) -> str | No
 
 def find_last_input_drop_id(rules: list[dict[str, Any]]) -> str | None:
     return find_last_chain_drop_id(rules, "input")
+
+
+def ensure_mangle_prerouting_bypass(
+    client: RouterOsClient,
+    mangle_path: str,
+    fam_label: str,
+    warnings: list[str],
+) -> None:
+    try:
+        rules = client.get(mangle_path) or []
+    except RouterOsError as exc:
+        warnings.append(f"{fam_label} mangle prerouting check skipped: {exc}")
+        return
+
+    has_mark_routing = any(
+        r.get("chain") == "prerouting"
+        and r.get("action") == "mark-routing"
+        and r.get("disabled") not in ("true", True)
+        and r.get("dynamic") not in ("true", True)
+        for r in rules
+    )
+    if not has_mark_routing:
+        return
+
+    existing_comments = {r.get("comment") for r in rules}
+    first_id = next(
+        (
+            r.get(".id")
+            for r in rules
+            if r.get("chain") == "prerouting"
+            and r.get("dynamic") not in ("true", True)
+            and isinstance(r.get(".id"), str)
+            and r.get(".id")
+        ),
+        None,
+    )
+
+    for comment, match_key in (
+        (FW_MANGLE_BYPASS_SRC_COMMENT, "src-address-list"),
+        (FW_MANGLE_BYPASS_DST_COMMENT, "dst-address-list"),
+    ):
+        # Never modify or move existing bypass rules so the user can tune/reorder them freely.
+        if comment in existing_comments:
+            continue
+        payload: dict[str, Any] = {
+            "chain": "prerouting",
+            match_key: CLIENT_ADDR_LIST,
+            "action": "accept",
+            "comment": comment,
+        }
+        if first_id:
+            payload["place-before"] = first_id
+        try:
+            client.post(f"{mangle_path}/add", payload)
+        except RouterOsError as exc:
+            warnings.append(f"{fam_label} mangle prerouting bypass rule '{comment}' skipped: {exc}")
 
 
 def get_managed_iface_listen_port(client: RouterOsClient, iface: str, skip_nofw: bool = False) -> int | None:
@@ -657,7 +726,7 @@ def cmd_info(args: list[str]) -> None:
             "wg_quick": True,
             "awg": False,
             "awg_quick": False,
-            "iperf3": False,
+            "iperf3": shutil.which("iperf3") is not None,
             "nft": True,
             "ip": True,
         },
@@ -1349,9 +1418,9 @@ def apply_routing_manifest(manifest: str, persist: bool, json_mode: bool) -> Non
         except RouterOsError as exc:
             warnings.append(f"Failed to configure interface-list '{OUT_IFACE_LIST}': {exc}")
 
-    for addr_list_path, filter_path, cidrs, fam_label in (
-        ("ip/firewall/address-list", "ip/firewall/filter", v4_cidrs, "IPv4"),
-        ("ipv6/firewall/address-list", "ipv6/firewall/filter", v6_cidrs, "IPv6"),
+    for addr_list_path, filter_path, mangle_path, cidrs, fam_label in (
+        ("ip/firewall/address-list", "ip/firewall/filter", "ip/firewall/mangle", v4_cidrs, "IPv4"),
+        ("ipv6/firewall/address-list", "ipv6/firewall/filter", "ipv6/firewall/mangle", v6_cidrs, "IPv6"),
     ):
         if not cidrs:
             continue
@@ -1365,6 +1434,7 @@ def apply_routing_manifest(manifest: str, persist: bool, json_mode: bool) -> Non
                         "comment": f"{TAG_PREFIX}route:clients",
                     },
                 )
+            ensure_mangle_prerouting_bypass(client, mangle_path, fam_label, warnings)
             rules = client.get(filter_path) or []
             anchor_id = find_last_chain_drop_id(rules, "forward")
 
@@ -1515,9 +1585,407 @@ def cmd_ping(args: list[str]) -> None:
     )
 
 
+def clear_bench_rules(client: RouterOsClient) -> None:
+    for path in (
+        "ip/firewall/mangle",
+        "routing/rule",
+        "ip/firewall/filter",
+        "ip/firewall/nat",
+    ):
+        try:
+            items = client.get(path) or []
+        except RouterOsError:
+            continue
+        for item in items:
+            if is_bench_comment(item.get("comment")):
+                rid = item.get(".id")
+                if isinstance(rid, str) and rid:
+                    try:
+                        client.delete(f"{path}/{rid}")
+                    except RouterOsError:
+                        pass
+
+
+def resolve_wg_iface_for_ipv4(client: RouterOsClient, bind_ip: str, target_ip: str) -> tuple[str, str]:
+    target_addr = ipaddress.IPv4Address(target_ip)
+    bind_addr = ipaddress.IPv4Address(bind_ip) if bind_ip else None
+
+    wg_ifaces: set[str] = set()
+    for iface in client.get("interface/wireguard") or []:
+        if not is_managed_comment(iface.get("comment")):
+            continue
+        if iface.get("disabled") in ("true", True):
+            continue
+        name = (iface.get("name") or "").strip()
+        if name:
+            wg_ifaces.add(name)
+
+    for addr_obj in client.get("ip/address") or []:
+        if addr_obj.get("disabled") in ("true", True):
+            continue
+        iname = (addr_obj.get("interface") or "").strip()
+        if iname not in wg_ifaces:
+            continue
+        raw_addr = (addr_obj.get("address") or "").strip()
+        if not raw_addr or "/" not in raw_addr:
+            continue
+        try:
+            iface_ip = ipaddress.IPv4Interface(raw_addr)
+        except ValueError:
+            continue
+        if bind_addr is not None:
+            if iface_ip.ip == bind_addr:
+                return iname, str(iface_ip.ip)
+        else:
+            if target_addr in iface_ip.network:
+                return iname, str(iface_ip.ip)
+
+    if bind_addr is not None:
+        raise RouterOsError(f"No active managed WireGuard interface found with IPv4 address '{bind_ip}'")
+    raise RouterOsError(f"No active managed WireGuard interface found whose subnet contains '{target_ip}'")
+
+
+def resolve_relay_route_v4(mt_host: str, target_ip: str) -> tuple[str, str, bool]:
+    try:
+        mt_lan_ip = socket.gethostbyname(mt_host)
+    except OSError as exc:
+        raise RouterOsError(f"Failed to resolve MikroTik host '{mt_host}' to IPv4: {exc}") from exc
+
+    r_mt = subprocess.run(
+        ["ip", "-4", "route", "get", mt_lan_ip],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if r_mt.returncode != 0:
+        raise RouterOsError(f"Failed to determine route to MikroTik ({mt_lan_ip}): {r_mt.stderr.strip()}")
+    m_src = re.search(r"\bsrc\s+([0-9.]+)\b", r_mt.stdout)
+    if not m_src:
+        raise RouterOsError(f"Could not determine relay source IPv4 for route to {mt_lan_ip}: {r_mt.stdout.strip()}")
+    relay_ip = m_src.group(1)
+
+    r_tgt = subprocess.run(
+        ["ip", "-4", "route", "get", target_ip],
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    needs_route = True
+    if r_tgt.returncode == 0:
+        m_via = re.search(r"\bvia\s+([0-9.]+)\b", r_tgt.stdout)
+        if m_via and m_via.group(1) == mt_lan_ip:
+            needs_route = False
+
+    return mt_lan_ip, relay_ip, needs_route
+
+
+def setup_bench_rules_v4(
+    client: RouterOsClient,
+    tag: str,
+    relay_ip: str,
+    target_ip: str,
+    wg_iface: str,
+    mt_tunnel_ip: str,
+) -> None:
+    # 1. Mangle prerouting bypass (only if active mark-routing rules exist)
+    try:
+        mangle_rules = client.get("ip/firewall/mangle") or []
+    except RouterOsError:
+        mangle_rules = []
+    has_mark_routing = any(
+        r.get("chain") == "prerouting"
+        and r.get("action") == "mark-routing"
+        and r.get("disabled") not in ("true", True)
+        and r.get("dynamic") not in ("true", True)
+        for r in mangle_rules
+    )
+    if has_mark_routing:
+        first_mangle_id = next(
+            (
+                r.get(".id")
+                for r in mangle_rules
+                if r.get("chain") == "prerouting"
+                and r.get("dynamic") not in ("true", True)
+                and isinstance(r.get(".id"), str)
+                and r.get(".id")
+            ),
+            None,
+        )
+        mangle_payload: dict[str, Any] = {
+            "chain": "prerouting",
+            "src-address": relay_ip,
+            "dst-address": target_ip,
+            "action": "accept",
+            "comment": tag,
+        }
+        if first_mangle_id:
+            mangle_payload["place-before"] = first_mangle_id
+        client.post("ip/firewall/mangle/add", mangle_payload)
+
+    # 2. Routing rule -> main table (strictly /32 -> /32)
+    routing_rules = client.get("routing/rule") or []
+    first_rr_id = next(
+        (
+            r.get(".id")
+            for r in routing_rules
+            if r.get("dynamic") not in ("true", True)
+            and isinstance(r.get(".id"), str)
+            and r.get(".id")
+        ),
+        None,
+    )
+    rr_payload: dict[str, Any] = {
+        "src-address": f"{relay_ip}/32",
+        "dst-address": f"{target_ip}/32",
+        "action": "lookup-only-in-table",
+        "table": "main",
+        "comment": tag,
+    }
+    if first_rr_id:
+        rr_payload["place-before"] = first_rr_id
+    client.post("routing/rule/add", rr_payload)
+
+    # 3. Forward filter rules (before last active drop/reject)
+    filter_rules = client.get("ip/firewall/filter") or []
+    anchor_id = find_last_chain_drop_id(filter_rules, "forward")
+    fwd_out: dict[str, Any] = {
+        "chain": "forward",
+        "src-address": relay_ip,
+        "dst-address": target_ip,
+        "out-interface": wg_iface,
+        "action": "accept",
+        "comment": tag,
+    }
+    fwd_in: dict[str, Any] = {
+        "chain": "forward",
+        "src-address": target_ip,
+        "dst-address": relay_ip,
+        "in-interface": wg_iface,
+        "connection-state": "established,related",
+        "action": "accept",
+        "comment": tag,
+    }
+    if anchor_id:
+        fwd_out["place-before"] = anchor_id
+        fwd_in["place-before"] = anchor_id
+    client.post("ip/firewall/filter/add", fwd_out)
+    client.post("ip/firewall/filter/add", fwd_in)
+
+    # 4. Source NAT (strictly /32 -> /32 out via wg_iface -> mt_tunnel_ip)
+    nat_rules = client.get("ip/firewall/nat") or []
+    first_nat_id = next(
+        (
+            r.get(".id")
+            for r in nat_rules
+            if r.get("chain") == "srcnat"
+            and r.get("dynamic") not in ("true", True)
+            and isinstance(r.get(".id"), str)
+            and r.get(".id")
+        ),
+        None,
+    )
+    nat_payload: dict[str, Any] = {
+        "chain": "srcnat",
+        "src-address": relay_ip,
+        "dst-address": target_ip,
+        "out-interface": wg_iface,
+        "action": "src-nat",
+        "to-addresses": mt_tunnel_ip,
+        "comment": tag,
+    }
+    if first_nat_id:
+        nat_payload["place-before"] = first_nat_id
+    client.post("ip/firewall/nat/add", nat_payload)
+
+
+def cmd_iperf3_client(args: list[str]) -> None:
+    json_mode = "--json" in args
+    try:
+        opts, _ = parse_opts(args)
+    except ValueError as exc:
+        json_fail(json_mode, str(exc))
+        return
+
+    target = opts.get("--target", "").strip()
+    bind = opts.get("--bind", "").strip()
+    port_s = opts.get("--port", "5201").strip()
+    protocol = opts.get("--protocol", "tcp").strip()
+    direction = opts.get("--direction", "forward").strip()
+    duration_s = opts.get("--duration", "5").strip()
+    length = opts.get("--length", "").strip()
+    bitrate = opts.get("--bitrate", "").strip()
+    parallel_s = opts.get("--parallel", "1").strip()
+
+    if not shutil.which("iperf3"):
+        json_fail(json_mode, "iperf3 is not installed on MikroTik relay host")
+        return
+    if not shutil.which("ip"):
+        json_fail(json_mode, "ip utility is not installed on MikroTik relay host")
+        return
+
+    try:
+        target_addr = ipaddress.ip_address(target)
+    except ValueError:
+        json_fail(json_mode, f"invalid target IP: '{target}'")
+        return
+    if target_addr.version != 4:
+        json_fail(json_mode, "IPv6 iperf3 benchmark is not supported on MikroTik relay (use IPv4)")
+        return
+
+    if bind:
+        try:
+            bind_addr = ipaddress.ip_address(bind)
+        except ValueError:
+            json_fail(json_mode, f"invalid bind IP: '{bind}'")
+            return
+        if bind_addr.version != 4:
+            json_fail(json_mode, "IPv6 iperf3 benchmark is not supported on MikroTik relay (use IPv4)")
+            return
+
+    if not port_s.isdigit() or not (1024 <= int(port_s) <= 65535):
+        json_fail(json_mode, f"invalid port: '{port_s}'")
+        return
+    if protocol not in ("tcp", "udp"):
+        json_fail(json_mode, f"invalid protocol: '{protocol}'")
+        return
+    if direction not in ("forward", "reverse", "bidir"):
+        json_fail(json_mode, f"invalid direction: '{direction}'")
+        return
+    if not duration_s.isdigit() or not (1 <= int(duration_s) <= 60):
+        json_fail(json_mode, f"invalid duration: '{duration_s}'")
+        return
+    if not parallel_s.isdigit() or not (1 <= int(parallel_s) <= 16):
+        json_fail(json_mode, f"invalid parallel streams: '{parallel_s}'")
+        return
+    if length and not LENGTH_RE.match(length):
+        json_fail(json_mode, f"invalid packet length: '{length}'")
+        return
+    if bitrate and not BITRATE_RE.match(bitrate):
+        json_fail(json_mode, f"invalid bitrate: '{bitrate}'")
+        return
+
+    duration = int(duration_s)
+    cfg = RouterOsConfig()
+    client = RouterOsClient(cfg)
+
+    wg_iface, mt_tunnel_ip = resolve_wg_iface_for_ipv4(client, bind, target)
+    mt_lan_ip, relay_ip, needs_route = resolve_relay_route_v4(cfg.host, target)
+
+    # Clear any orphaned bench rules from a previously crashed run
+    clear_bench_rules(client)
+
+    tag = f"{BENCH_TAG_PREFIX}{uuid.uuid4().hex[:8]}"
+    route_added = False
+    proc: subprocess.Popen[str] | None = None
+    interrupted = False
+
+    def _handle_signal(_signum: int, _frame: Any) -> None:
+        nonlocal interrupted
+        interrupted = True
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    prev_handlers: dict[int, Any] = {}
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            prev_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _handle_signal)
+        except (OSError, ValueError):
+            pass
+
+    cmd = [
+        "iperf3",
+        "-c", target,
+        "-B", relay_ip,
+        "-p", port_s,
+        "-t", duration_s,
+        "-P", parallel_s,
+        "--connect-timeout", "5000",
+    ]
+    if json_mode:
+        cmd.append("-J")
+    if protocol == "udp":
+        cmd.append("-u")
+    if direction == "reverse":
+        cmd.append("-R")
+    elif direction == "bidir":
+        cmd.append("--bidir")
+    if length:
+        cmd.extend(["-l", length])
+    if bitrate:
+        cmd.extend(["-b", bitrate])
+
+    out = ""
+    err_out = ""
+    rc = 1
+    hard_timeout = duration + 25
+
+    try:
+        setup_bench_rules_v4(client, tag, relay_ip, target, wg_iface, mt_tunnel_ip)
+        if needs_route:
+            r_add = subprocess.run(
+                ["ip", "-4", "route", "replace", f"{target}/32", "via", mt_lan_ip],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if r_add.returncode != 0:
+                raise RouterOsError(f"Failed to add temporary route {target}/32 via {mt_lan_ip}: {r_add.stderr.strip()}")
+            route_added = True
+
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            out, err_out = proc.communicate(timeout=hard_timeout)
+            rc = proc.returncode or 0
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err_out = proc.communicate()
+            rc = 124
+            if not err_out:
+                err_out = f"iperf3 timed out after {hard_timeout}s"
+    finally:
+        if route_added:
+            try:
+                subprocess.run(
+                    ["ip", "-4", "route", "del", f"{target}/32", "via", mt_lan_ip],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+            except Exception:
+                pass
+        clear_bench_rules(client)
+        for sig, prev in prev_handlers.items():
+            try:
+                signal.signal(sig, prev)
+            except (OSError, ValueError):
+                pass
+
+    if interrupted and not out:
+        json_fail(json_mode, "iperf3 benchmark interrupted")
+        return
+
+    trimmed_start = out.lstrip()
+    if json_mode:
+        if trimmed_start.startswith("{") or '"end"' in out or '"error"' in out:
+            sys.stdout.write(out if out.endswith("\n") else out + "\n")
+            sys.exit(0 if '"end"' in out else (rc if rc != 0 else 1))
+        err_msg = err_out.strip() or out.strip() or f"iperf3 client failed with exit code {rc}"
+        json_fail(True, err_msg)
+    else:
+        if out:
+            sys.stdout.write(out if out.endswith("\n") else out + "\n")
+        if err_out:
+            sys.stderr.write(err_out if err_out.endswith("\n") else err_out + "\n")
+        sys.exit(rc)
+
+
 def main(argv: list[str]) -> None:
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
-        print("Usage: sudo awg-master-mikrotik <status|info|self-update|wg|route|ping> [args...]")
+        print("Usage: sudo awg-master-mikrotik <status|info|self-update|wg|route|ping|iperf3-client> [args...]")
         sys.exit(0)
     if argv[1] in ("-v", "--version"):
         print(f"awg-master-mikrotik {SCRIPT_VERSION}")
@@ -1563,8 +2031,10 @@ def main(argv: list[str]) -> None:
             cmd_ping(rest)
         elif cmd == "awg":
             json_fail(json_mode, "AmneziaWG is not natively supported on MikroTik RouterOS")
-        elif cmd in ("iperf3-server", "iperf3-client"):
-            json_fail(json_mode, "iperf3 is not available on MikroTik RouterOS")
+        elif cmd == "iperf3-client":
+            cmd_iperf3_client(rest)
+        elif cmd == "iperf3-server":
+            json_fail(json_mode, "iperf3-server is not supported on MikroTik relay; run iperf3-server on the Linux peer")
         else:
             json_fail(json_mode, f"unknown command: '{cmd}'")
     except RouterOsError as exc:
